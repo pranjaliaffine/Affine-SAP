@@ -3,6 +3,7 @@ import type { ColumnLevelValidation, ColumnMetricRow } from "../types";
 import { formatCell } from "../lib/format";
 import { useLayerActions } from "../lib/useLayerActions";
 import { ActionCell } from "./ActionCell";
+import { SearchableSelectField } from "./SearchableSelectField";
 import { StatusChip, matchToStatus } from "./StatusChip";
 
 interface ColumnLayerProps {
@@ -173,21 +174,21 @@ export function ColumnLayer({ data, aiEnabled, openaiModel }: ColumnLayerProps) 
           ))}
       </div>
 
-      <label className="field column-picker">
-        <span className="field-label">Column</span>
-        <select
-          className="select-input"
-          value={selected}
-          onChange={(e) => setSelected(e.target.value)}
-        >
-          <option value="">Select a column to see its metrics</option>
-          {groups.map((g) => (
-            <option key={g.column} value={g.column}>
-              {g.column} {g.columnType ? `[${g.columnType}]` : ""} {g.note ? "" : `(${g.matchPct}% match)`}
-            </option>
-          ))}
-        </select>
-      </label>
+      <SearchableSelectField
+        className="column-picker"
+        label="Column"
+        value={selected}
+        options={groups.map((g) => g.column)}
+        onChange={setSelected}
+        emptyLabel="Select a column to see its metrics"
+        formatOption={(col) => {
+          const g = groups.find((group) => group.column === col);
+          if (!g) return col;
+          return `${g.column}${g.columnType ? ` [${g.columnType}]` : ""}${
+            g.note ? "" : ` (${g.matchPct}% match)`
+          }`;
+        }}
+      />
 
       {selectedGroup ? (
         selectedGroup.note ? (

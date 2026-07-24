@@ -20,6 +20,7 @@ export function SearchableSelectField({
   emptyLabel,
   hint,
   formatOption,
+  className,
 }: {
   label: string;
   value: string;
@@ -30,6 +31,7 @@ export function SearchableSelectField({
   emptyLabel: string;
   hint?: string;
   formatOption?: (opt: string) => string;
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -55,7 +57,7 @@ export function SearchableSelectField({
       : emptyLabel;
 
   return (
-    <label className="field">
+    <label className={className ? `field ${className}` : "field"}>
       <span className="field-label">{label}</span>
       <div className="check-dropdown" ref={containerRef}>
         <button

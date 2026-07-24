@@ -11,6 +11,7 @@ import { Accordion } from "./Accordion";
 import { AiSummary } from "./AiSummary";
 import { ColumnLayer } from "./ColumnLayer";
 import { SchemaLayer } from "./SchemaLayer";
+import { SearchableSelectField } from "./SearchableSelectField";
 import { TableLayer } from "./TableLayer";
 import { TokenUsageBadge } from "./TokenUsageBadge";
 import { ValidationBrief } from "./ValidationBrief";
@@ -145,21 +146,15 @@ export function ReportView({ result, payload, openaiModel, aiConfigured }: Repor
 
       <ValidationBrief result={result} tableLevelValidation={tableLevel.data} />
 
-      <label className="field layer-picker">
-        <span className="field-label">Layer</span>
-        <select
-          className="select-input"
-          value={layer}
-          onChange={(e) => onLayerChange(e.target.value as LayerKey | "")}
-        >
-          <option value="">Select a layer to extract and view</option>
-          {LAYER_OPTIONS.map((opt) => (
-            <option key={opt.key} value={opt.key}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <SearchableSelectField
+        className="layer-picker"
+        label="Layer"
+        value={layer}
+        options={LAYER_OPTIONS.map((opt) => opt.key)}
+        onChange={(v) => onLayerChange(v as LayerKey | "")}
+        emptyLabel="Select a layer to extract and view"
+        formatOption={(key) => LAYER_OPTIONS.find((opt) => opt.key === key)?.label ?? key}
+      />
 
       <div className="layer-panel">
         {layer === "" ? (
