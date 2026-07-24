@@ -474,7 +474,7 @@ def ai_summary(body: AiSummaryRequest) -> Dict[str, Any]:
 # Static frontend (production build)
 # ---------------------------------------------------------------------------
 
-_FRONTEND_DIST = Path(__file__).resolve().parent / "frontend" / "dist"
+_FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 _FRONTEND_INDEX = _FRONTEND_DIST / "index.html"
 
 if _FRONTEND_DIST.is_dir() and _FRONTEND_INDEX.is_file():

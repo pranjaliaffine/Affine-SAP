@@ -34,18 +34,31 @@ You can run it from the **CLI** or a minimal **web UI**.
 
 ```
 table_validation/
-├── main.py               # CLI entry point
-├── api.py                # FastAPI web layer
-├── validation_runner.py  # Shared validation orchestration (CLI + UI)
-├── hana_connection.py    # SAP HANA connectivity
-├── metadata.py           # Metadata + primary key extraction
-├── schema_compare.py     # Schema comparison logic
-├── table_validation.py   # Table-level (direct SQL) validation
-├── llm_summary.py        # OpenAI integration
-├── config.py             # Environment-based configuration
-├── frontend/             # React (Vite) UI
-├── requirements.txt
-├── .env.example
+├── backend/                    # Python backend (FastAPI + CLI)
+│   ├── main.py                 # CLI entry point
+│   ├── api.py                  # FastAPI web layer (all /api/* endpoints)
+│   ├── validation_runner.py    # Shared validation orchestration (CLI + UI)
+│   ├── hana_connection.py      # SAP HANA connectivity
+│   ├── metadata.py             # Metadata + primary key extraction
+│   ├── metadata_cache.py       # Short-TTL in-memory metadata cache
+│   ├── schema_compare.py       # Schema comparison logic (Layer 1)
+│   ├── validation/             # Layer 2/3 (table- and column-level) package
+│   │   ├── table_level.py      # Layer 2 collectors/report
+│   │   ├── column_level.py     # Layer 3 collectors/report (merged per-table query)
+│   │   ├── metric_definitions.py  # Per-type metric catalog + SQL templates
+│   │   ├── key_date_resolution.py # Key/date column resolution & suggestion
+│   │   ├── compare_framework.py   # Generic compare/report-row builder
+│   │   ├── sql_identifiers.py     # SQL-injection-safe identifier quoting
+│   │   ├── reports.py             # CLI-facing Layer 2+3 combiner
+│   │   └── errors.py
+│   ├── llm_summary.py          # OpenAI integration (summary + row actions + cost)
+│   ├── config.py                # Environment-based configuration
+│   ├── timing.py                 # Per-step timing helper
+│   ├── requirements.txt
+│   ├── .env.example
+│   └── .env                     # Local secrets — git-ignored, created by you
+├── frontend/                    # React (Vite) UI
+├── docs/                         # Generated pdoc HTML API reference (git-ignored)
 ├── .gitignore
 └── README.md
 ```
@@ -55,9 +68,10 @@ table_validation/
 ## Installation
 
 1. **Clone / copy** the project, then create and activate a virtual
-   environment:
+   environment (from the `backend/` directory):
 
    ```bash
+   cd backend
    python -m venv .venv
    # Windows (PowerShell)
    .venv\Scripts\Activate.ps1
@@ -74,7 +88,7 @@ table_validation/
 3. **(UI only)** Install frontend dependencies:
 
    ```bash
-   cd frontend
+   cd ../frontend
    npm install
    cd ..
    ```
@@ -110,9 +124,10 @@ official SDK (`from openai import OpenAI`).
 
 ## Environment Variables
 
-Copy `.env.example` to `.env` and fill in real values:
+Copy `.env.example` to `.env` (inside `backend/`) and fill in real values:
 
 ```bash
+cd backend
 cp .env.example .env
 ```
 
@@ -149,6 +164,7 @@ you want to use the CLI, export or set:
 - `TARGET_TABLE`
 
 ```bash
+cd backend
 python main.py
 ```
 
@@ -170,13 +186,15 @@ for the web UI.
 
 ### Development (hot reload)
 
-Terminal 1 — API:
+Terminal 1 — API (from `backend/`):
 
 ```bash
+cd backend
 uvicorn api:app --reload --port 8000
 ```
 
-Terminal 2 — React (Vite proxies `/api` → port 8000):
+Terminal 2 — React (Vite proxies `/api` → port 8000; see `frontend/vite.config.ts`
+if you change the API port):
 
 ```bash
 cd frontend
@@ -190,7 +208,7 @@ Open **http://localhost:5173**.
 ```bash
 cd frontend
 npm run build
-cd ..
+cd ../backend
 uvicorn api:app --host 0.0.0.0 --port 8000
 ```
 

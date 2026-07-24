@@ -12,6 +12,7 @@ env/
 # Frontend
 frontend/node_modules/
 frontend/dist/
+frontend/.vite/
 
 # Generated reports
 schema_validation_report_*.md
@@ -27,6 +28,6 @@ Thumbs.db
 .playwright-mcp/
 __pycache__/
 
-# Generated pdoc HTML docs — regenerate with:
-#   python3 -m pdoc --output-dir docs api validation config hana_connection llm_summary main metadata metadata_cache schema_compare timing validation_runner
+# Generated pdoc HTML docs — regenerate with (from repo root):
+#   cd backend && python3 -m pdoc --output-dir ../docs api validation config hana_connection llm_summary main metadata metadata_cache schema_compare timing validation_runner
 docs/
