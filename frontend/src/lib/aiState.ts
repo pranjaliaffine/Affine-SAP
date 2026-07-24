@@ -7,5 +7,5 @@ import type { TokenUsage } from "../types";
 export type AiState =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "ready"; text: string; usage: TokenUsage | null }
+  | { status: "ready"; text: string; usage: TokenUsage | null; cost: number | null }
   | { status: "error"; message: string };

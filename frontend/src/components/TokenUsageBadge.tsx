@@ -8,6 +8,10 @@ function formatCount(n: number): string {
   return n.toLocaleString();
 }
 
+function formatCost(usd: number): string {
+  return usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`;
+}
+
 /** Compact per-run OpenAI token usage for the AI Summary accordion badge. */
 export function TokenUsageBadge({ state }: TokenUsageBadgeProps) {
   if (state.status === "idle") {
@@ -40,15 +44,19 @@ export function TokenUsageBadge({ state }: TokenUsageBadgeProps) {
   }
 
   const usage = state.usage;
+  const cost = state.cost;
   return (
     <div
       className="token-usage"
-      title={`Prompt ${usage.prompt_tokens} · Completion ${usage.completion_tokens} · Total ${usage.total_tokens}`}
+      title={`Prompt ${usage.prompt_tokens} · Completion ${usage.completion_tokens} · Total ${usage.total_tokens}${
+        cost != null ? ` · Est. cost ${formatCost(cost)}` : ""
+      }`}
     >
       <span className="token-usage-label">Tokens this run</span>
       <span className="token-usage-total">{formatCount(usage.total_tokens)}</span>
       <span className="token-usage-detail">
         {formatCount(usage.prompt_tokens)} in · {formatCount(usage.completion_tokens)} out
+        {cost != null ? ` · ${formatCost(cost)}` : ""}
       </span>
     </div>
   );

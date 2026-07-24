@@ -50,7 +50,13 @@ from pydantic import BaseModel, Field
 
 from config import ConfigError, OpenAIConfig, TableRef, TableValidationConfig, load_hana_config, load_openai_config
 from hana_connection import HanaConnectionError, close_connection, connect_from_config
-from llm_summary import LLMSummaryError, TokenUsage, get_llm_summary, get_row_actions
+from llm_summary import (
+    LLMSummaryError,
+    TokenUsage,
+    estimate_cost_usd,
+    get_llm_summary,
+    get_row_actions,
+)
 from metadata import MetadataError, list_schemas, list_tables
 from metadata_cache import get_table_snapshot
 from schema_compare import compare_schema
@@ -371,8 +377,15 @@ def layer_actions(body: LayerActionsRequest) -> Dict[str, Any]:
             openai_config = OpenAIConfig(
                 api_key=openai_config.api_key, model=body.openai_model.strip()
             )
-        actions = get_row_actions(body.rows, openai_config)
-        return _json_safe({"layer": body.layer, "actions": actions})
+        actions, usage = get_row_actions(body.rows, openai_config)
+        return _json_safe(
+            {
+                "layer": body.layer,
+                "actions": actions,
+                "token_usage": usage.as_dict() if isinstance(usage, TokenUsage) else None,
+                "estimated_cost_usd": estimate_cost_usd(usage, openai_config.model),
+            }
+        )
     except ConfigError as exc:
         logger.error("Layer actions configuration error: %s", exc)
         raise HTTPException(
@@ -417,6 +430,7 @@ def ai_summary(body: AiSummaryRequest) -> Dict[str, Any]:
             {
                 "ai_summary": summary_text,
                 "token_usage": usage.as_dict() if isinstance(usage, TokenUsage) else None,
+                "estimated_cost_usd": estimate_cost_usd(usage, openai_config.model),
             }
         )
     except ConfigError as exc:

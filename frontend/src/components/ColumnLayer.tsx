@@ -150,7 +150,7 @@ export function ColumnLayer({ data, aiEnabled, openaiModel }: ColumnLayerProps) 
         {buckets
           .filter((b) => b.columns.length > 0)
           .map((b) => (
-            <details key={b.key} className={`match-bucket match-bucket-${b.key}`} open={b.key !== "pass"}>
+            <details key={b.key} className={`match-bucket match-bucket-${b.key}`}>
               <summary className="match-bucket-summary">
                 <span>{b.label}</span>
                 <span className="match-bucket-count">{b.columns.length} column{b.columns.length === 1 ? "" : "s"}</span>

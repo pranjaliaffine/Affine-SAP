@@ -43,6 +43,26 @@ class TokenUsage:
         }
 
 
+# (input_per_1m_usd, output_per_1m_usd), standard non-batch rates. Only
+# models we've verified against https://developers.openai.com/api/docs/pricing
+# are listed — an unlisted model yields no cost estimate rather than a guess.
+MODEL_PRICING_PER_1M: Dict[str, Tuple[float, float]] = {
+    "gpt-5.4": (2.50, 15.00),
+}
+
+
+def estimate_cost_usd(usage: Optional[TokenUsage], model: str) -> Optional[float]:
+    """Estimate USD cost from token usage, or ``None`` for an unpriced model."""
+    rates = MODEL_PRICING_PER_1M.get(model)
+    if rates is None or usage is None:
+        return None
+    input_rate, output_rate = rates
+    cost = (usage.prompt_tokens / 1_000_000) * input_rate + (
+        usage.completion_tokens / 1_000_000
+    ) * output_rate
+    return round(cost, 6)
+
+
 # System prompt: fixes the assistant's persona and the required report shape.
 _SYSTEM_PROMPT = """\
 You are a Principal SAP HANA Data Migration Architect and Enterprise Data Quality Expert with 20+ years of experience in SAP HANA, SAP BW, ETL, Data Warehousing, Master Data Governance, and Enterprise AI.
@@ -107,6 +127,77 @@ You are a Principal SAP HANA Data Migration Architect. For each given mismatched
 """
 
 
+_MAX_TABLE_LEVEL_ROWS = 40
+_MAX_COLUMN_LEVEL_ROWS = 60
+
+
+def _filter_and_summarize_rows(
+    rows: list[Dict[str, Any]], cap: int
+) -> Tuple[list[Dict[str, Any]], Dict[str, int]]:
+    """Keep only non-passing rows (capped), plus pass/fail counts.
+
+    A row "passes" when ``match is True`` — those carry nothing the model
+    needs (the prompt only ever reports issues), so they're dropped before
+    the payload is built rather than relying on the model to skip them.
+    """
+    total = len(rows)
+    failing = [r for r in rows if r.get("match") is not True]
+    # Rows with match=False (real mismatches) before match=None (not
+    # comparable / one-sided) so truncation drops the least useful ones first.
+    failing.sort(key=lambda r: 0 if r.get("match") is False else 1)
+    kept = failing[:cap]
+    summary = {
+        "total_metrics": total,
+        "failed_metrics": sum(1 for r in rows if r.get("match") is False),
+        "omitted": len(failing) - len(kept),
+    }
+    return kept, summary
+
+
+def _compact_report(comparison_report: Dict[str, Any]) -> Dict[str, Any]:
+    """Trim the comparison report down to what the LLM prompt actually uses.
+
+    Drops ``metric_definitions`` and the raw per-metric ``source``/``target``/
+    ``comparison`` dicts (redundant with the already-flattened report-row
+    tables), and filters those row tables to non-passing rows only, with a
+    ``_summary`` count block so the model can still state pass/fail counts
+    per layer even though passing rows aren't shown. ``schema_comparison`` is
+    left untouched — it's already just diff lists. This only affects what's
+    sent to the LLM; the UI's own data (via the /api/validate/* endpoints)
+    is unrelated and unaffected.
+    """
+    compact: Dict[str, Any] = {"schema_comparison": comparison_report.get("schema_comparison")}
+
+    table_level = comparison_report.get("table_level_validation") or {}
+    table_rows, table_summary = _filter_and_summarize_rows(
+        table_level.get("metrics_report_table") or [], _MAX_TABLE_LEVEL_ROWS
+    )
+    compact_table_level: Dict[str, Any] = {
+        "metrics_report_table": table_rows,
+        "_summary": table_summary,
+    }
+
+    column_level = table_level.get("column_level_validation") or {}
+    if column_level:
+        column_rows_raw = column_level.get("report_rows") or []
+        column_rows, column_summary = _filter_and_summarize_rows(
+            column_rows_raw, _MAX_COLUMN_LEVEL_ROWS
+        )
+        columns_seen = {r.get("column") for r in column_rows_raw if r.get("column")}
+        columns_failed = {
+            r.get("column") for r in column_rows_raw if r.get("match") is False
+        }
+        column_summary["total_columns"] = len(columns_seen)
+        column_summary["failed_columns"] = len(columns_failed)
+        compact_table_level["column_level_validation"] = {
+            "report_rows": column_rows,
+            "_summary": column_summary,
+        }
+
+    compact["table_level_validation"] = compact_table_level
+    return compact
+
+
 def _build_client(config: OpenAIConfig) -> OpenAI:
     """Instantiate an OpenAI client from configuration.
 
@@ -153,9 +244,11 @@ def get_llm_summary(
 
     openai_client = client or _build_client(config)
 
-    # Serialise the report deterministically so the model always receives a
-    # clean, well-formatted JSON payload.
-    report_json = json.dumps(comparison_report, indent=2, sort_keys=True, default=str)
+    # Trim to what the prompt actually uses (drops metric_definitions/raw
+    # per-metric dicts/passing rows) and serialise compactly — see
+    # _compact_report for what's dropped and why.
+    compact_report = _compact_report(comparison_report)
+    report_json = json.dumps(compact_report, separators=(",", ":"), sort_keys=True, default=str)
     user_prompt = (
         "Here is the SAP HANA validation report (schema, table-level, and column-level metrics):\n\n"
         f"{report_json}\n\n"
@@ -248,7 +341,7 @@ def get_row_actions(
     config: OpenAIConfig,
     *,
     client: Optional[OpenAI] = None,
-) -> list[Dict[str, Any]]:
+) -> Tuple[list[Dict[str, Any]], Optional[TokenUsage]]:
     """Generate one short, severity-tagged remediation action per row.
 
     Scoped to whatever rows the UI is currently showing (a layer's table, or
@@ -265,22 +358,25 @@ def get_row_actions(
         client: Optional pre-built client, primarily for testing / reuse.
 
     Returns:
-        A list of ``{"id", "severity", "action"}`` dicts, one per input row
+        A ``(actions, token_usage)`` tuple. ``actions`` is a list of
+        ``{"id", "severity", "action"}`` dicts, one per input row
         (best-effort — a malformed model response yields an empty list
         rather than raising, since a missing action column is a soft
-        degradation, not a failed validation run).
+        degradation, not a failed validation run). ``token_usage`` reflects
+        the call regardless of whether parsing succeeded, so callers can
+        still track spend on a malformed response.
 
     Raises:
         LLMSummaryError: If the OpenAI request itself fails.
     """
     if not rows:
-        return []
+        return [], None
 
     openai_client = client or _build_client(config)
-    user_prompt = "Rows:\n" + json.dumps(rows, indent=2, default=str)
+    user_prompt = "Rows:\n" + json.dumps(rows, separators=(",", ":"), default=str)
 
     try:
-        text, _usage = _call_openai(
+        text, usage = _call_openai(
             openai_client,
             config.model,
             user_prompt,
@@ -296,8 +392,8 @@ def get_row_actions(
         parsed = json.loads(text)
         actions = parsed.get("actions", [])
         if not isinstance(actions, list):
-            return []
-        return [a for a in actions if isinstance(a, dict) and "id" in a]
+            return [], usage
+        return [a for a in actions if isinstance(a, dict) and "id" in a], usage
     except (json.JSONDecodeError, AttributeError):
         logger.warning("Row actions response was not valid JSON: %r", text[:200])
-        return []
+        return [], usage

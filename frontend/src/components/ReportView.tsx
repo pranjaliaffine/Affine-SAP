@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, fetchAiSummary, fetchColumnLevel, fetchTableLevel } from "../api";
 import type { AiState } from "../lib/aiState";
+import { recordLlmUsage } from "../lib/sessionUsage";
 import type {
   ColumnLevelValidation,
   TableLevelValidation,
+  Timings,
   ValidatePayload,
   ValidationResult,
 } from "../types";
@@ -12,6 +14,7 @@ import { AiSummary } from "./AiSummary";
 import { ColumnLayer } from "./ColumnLayer";
 import { SchemaLayer } from "./SchemaLayer";
 import { SearchableSelectField } from "./SearchableSelectField";
+import { SessionUsagePanel } from "./SessionUsagePanel";
 import { TableLayer } from "./TableLayer";
 import { TokenUsageBadge } from "./TokenUsageBadge";
 import { ValidationBrief } from "./ValidationBrief";
@@ -51,6 +54,8 @@ export function ReportView({ result, payload, openaiModel, aiConfigured }: Repor
   const [layer, setLayer] = useState<LayerKey | "">("");
   const [tableLevel, setTableLevel] = useState<LayerFetchState<TableLevelValidation>>(IDLE);
   const [columnLevel, setColumnLevel] = useState<LayerFetchState<ColumnLevelValidation>>(IDLE);
+  const [tableTimings, setTableTimings] = useState<Timings | undefined>();
+  const [columnTimings, setColumnTimings] = useState<Timings | undefined>();
   const [ai, setAi] = useState<AiState>({ status: "idle" });
   const generatedForRef = useRef<string | null>(null);
 
@@ -60,6 +65,8 @@ export function ReportView({ result, payload, openaiModel, aiConfigured }: Repor
     setLayer("");
     setTableLevel(IDLE());
     setColumnLevel(IDLE());
+    setTableTimings(undefined);
+    setColumnTimings(undefined);
     setAi({ status: "idle" });
     generatedForRef.current = null;
   }, [result.run_timestamp]);
@@ -70,6 +77,7 @@ export function ReportView({ result, payload, openaiModel, aiConfigured }: Repor
     return fetchTableLevel(payload)
       .then((res) => {
         setTableLevel({ status: "ready", data: res.table_level_validation });
+        setTableTimings(res.timings);
         return res.table_level_validation;
       })
       .catch((err) => {
@@ -85,6 +93,7 @@ export function ReportView({ result, payload, openaiModel, aiConfigured }: Repor
     return fetchColumnLevel(payload)
       .then((res) => {
         setColumnLevel({ status: "ready", data: res.column_level_validation });
+        setColumnTimings(res.timings);
         return res.column_level_validation;
       })
       .catch((err) => {
@@ -104,11 +113,23 @@ export function ReportView({ result, payload, openaiModel, aiConfigured }: Repor
     if (generatedForRef.current === result.run_timestamp) return;
     generatedForRef.current = result.run_timestamp;
     setAi({ status: "loading" });
+    const startedAt = performance.now();
     try {
       const [tableData, columnData] = await Promise.all([ensureTableLevel(), ensureColumnLevel()]);
       const combinedTableLevel = { ...tableData, column_level_validation: columnData };
       const res = await fetchAiSummary(result.schema_comparison, combinedTableLevel, openaiModel);
-      setAi({ status: "ready", text: res.ai_summary, usage: res.token_usage });
+      recordLlmUsage(
+        "ai_summary",
+        res.token_usage,
+        res.estimated_cost_usd,
+        (performance.now() - startedAt) / 1000,
+      );
+      setAi({
+        status: "ready",
+        text: res.ai_summary,
+        usage: res.token_usage,
+        cost: res.estimated_cost_usd,
+      });
     } catch (err) {
       generatedForRef.current = null;
       setAi({
@@ -213,6 +234,14 @@ export function ReportView({ result, payload, openaiModel, aiConfigured }: Repor
           </p>
         </Accordion>
       )}
+
+      <Accordion title="Session Usage" subtitle="Time and LLM tokens/cost, per layer">
+        <SessionUsagePanel
+          schemaTimings={result.timings}
+          tableTimings={tableTimings}
+          columnTimings={columnTimings}
+        />
+      </Accordion>
 
       <Accordion title="Raw JSON" subtitle="Debug payload">
         <pre className="raw-json">{JSON.stringify(raw, null, 2)}</pre>

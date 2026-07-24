@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import { ApiError, fetchLayerActions } from "../api";
 import type { LayerAction } from "../types";
+import { recordLlmUsage, type UsageCategory } from "./sessionUsage";
+
+function categoryForLayer(layer: string): UsageCategory {
+  if (layer.startsWith("column")) return "column";
+  if (layer === "table") return "table";
+  return "schema";
+}
 
 export interface ActionRow {
   id: string;
@@ -35,9 +42,16 @@ export function useLayerActions(
     }
 
     let cancelled = false;
+    const startedAt = performance.now();
     setState({ status: "loading", actions: {} });
     fetchLayerActions(layer, rows, openaiModel)
       .then((res) => {
+        recordLlmUsage(
+          categoryForLayer(layer),
+          res.token_usage,
+          res.estimated_cost_usd,
+          (performance.now() - startedAt) / 1000,
+        );
         if (cancelled) return;
         const map: Record<string, LayerAction> = {};
         for (const a of res.actions) map[a.id] = a;

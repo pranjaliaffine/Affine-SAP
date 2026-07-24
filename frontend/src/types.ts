@@ -150,6 +150,8 @@ export interface ColumnSuggestions {
 export interface AiSummaryResponse {
   ai_summary: string;
   token_usage: TokenUsage | null;
+  // null when the configured model isn't in the backend's verified pricing table.
+  estimated_cost_usd: number | null;
 }
 
 export type ActionSeverity = "Critical" | "High" | "Medium" | "Low";
@@ -163,6 +165,8 @@ export interface LayerAction {
 export interface LayerActionsResponse {
   layer: string;
   actions: LayerAction[];
+  token_usage: TokenUsage | null;
+  estimated_cost_usd: number | null;
 }
 
 export interface ApiErrorDetail {

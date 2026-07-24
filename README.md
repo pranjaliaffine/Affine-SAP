@@ -255,6 +255,92 @@ Table  : CUSTOMER
 
 ---
 
+## LLM Payload Shape & Token Cost Tracking
+
+### How the JSON sent to the LLM is built to minimize tokens
+
+`get_llm_summary()` (in `llm_summary.py`) never serializes the raw comparison
+report it's given — it first passes it through `_compact_report()`, which
+trims the payload down to only what the AI-summary prompt actually reads:
+
+```
+{
+  "schema_comparison": { ... unchanged — already just diff lists ... },
+  "table_level_validation": {
+    "metrics_report_table": [ <non-passing rows only, capped at 40> ],
+    "_summary": {"total_metrics": N, "failed_metrics": N, "omitted": N},
+    "column_level_validation": {
+      "report_rows": [ <non-passing rows only, capped at 60> ],
+      "_summary": {
+        "total_metrics": N, "failed_metrics": N, "omitted": N,
+        "total_columns": N, "failed_columns": N
+      }
+    }
+  }
+}
+```
+
+Three things are stripped or filtered relative to what the UI itself
+receives from `/api/validate/table` and `/api/validate/column`:
+
+1. **`metric_definitions` is dropped entirely.** It's a static label/purpose/
+   method dictionary for every possible metric (50+ entries across numeric,
+   string, date, boolean) that gets attached to every response — the model
+   never needs it because each row in `metrics_report_table`/`report_rows`
+   already carries its own `purpose` text.
+2. **The raw per-type `source`/`target`/`comparison` dicts are dropped.**
+   They duplicate exactly what's already flattened into
+   `metrics_report_table`/`report_rows` (metric, source, target, delta,
+   match) — kept for the UI's own tables, useless for the LLM prompt.
+3. **Passing rows (`match: true`) are filtered out**, capped, and replaced
+   with a `_summary` block of counts. The system prompt only ever asks for
+   the worst issues per layer, so passing rows are pure token cost with zero
+   effect on the output — dropping them (while keeping a count, so the model
+   can still say "0/45 columns mismatched") had no effect on the write-up
+   quality, only on payload size. Layer identity is preserved by JSON
+   nesting, not by row count — `schema_comparison`/`table_level_validation`/
+   `column_level_validation` stay separate keys regardless of filtering.
+
+On top of that, both the summary payload and the (separately, already-small)
+per-row `get_row_actions()` payload use compact `json.dumps(..., separators=
+(",", ":"))` instead of `indent=2` — whitespace in a pretty-printed JSON
+payload is real tokens too.
+
+Net effect measured on a representative sample report: **~87% smaller**
+payload, with no loss of anything the prompt reads.
+
+### How the token/cost figures update on their own
+
+Two different UI surfaces call OpenAI, and both feed the same tracker:
+
+- **AI Summary** (`/api/ai-summary`, one call per "Run" of the accordion).
+- **Per-row layer actions** (`/api/layer-actions`) — fired every time a
+  layer's mismatch rows are shown, or a different column is selected in
+  Layer 3 — the most frequent caller by far.
+
+Both endpoints return `token_usage` (prompt/completion/total tokens) and
+`estimated_cost_usd`, computed server-side by `estimate_cost_usd()` in
+`llm_summary.py` from a small `MODEL_PRICING_PER_1M` table (only models
+whose pricing has been verified against OpenAI's own pricing page are
+listed — an unlisted model yields `estimated_cost_usd: null` rather than a
+guessed number).
+
+On the frontend, every place that calls one of these two endpoints
+(`useLayerActions.ts`, and `ReportView.tsx`'s `generateAiSummary`) calls
+`recordLlmUsage(category, tokenUsage, cost, elapsedSeconds)` from
+`frontend/src/lib/sessionUsage.ts` as soon as the response comes back.
+That module holds a single, page-lifetime, module-level accumulator (not
+React state, so it isn't tied to — or reset by — any one component
+unmounting) keyed by category (`schema`/`table`/`column`/`ai_summary`), and
+notifies subscribers via `useSyncExternalStore`. The **Session Usage**
+accordion tab (`SessionUsagePanel.tsx`) subscribes to it via the
+`useSessionUsage()` hook, so its table (time, AI calls, tokens, cost, per
+layer) re-renders live the instant any LLM call anywhere in the app
+resolves — no manual refresh, no prop threading needed to get the number
+from wherever the call happened to wherever it's displayed.
+
+---
+
 ## Notes
 
 - All catalog queries are **parameterised** to avoid SQL injection.
