@@ -1,0 +1,62 @@
+import { useEffect, useState } from "react";
+import { ApiError, fetchLayerActions } from "../api";
+import type { LayerAction } from "../types";
+
+export interface ActionRow {
+  id: string;
+  [key: string]: unknown;
+}
+
+export interface LayerActionsState {
+  status: "idle" | "loading" | "ready" | "error";
+  actions: Record<string, LayerAction>;
+  error?: string;
+}
+
+/**
+ * Fetches one short, severity-tagged action per row from /api/layer-actions,
+ * scoped to whatever rows a layer is currently showing (always small — a
+ * full layer table or one selected column's metrics). Disabled entirely
+ * when AI isn't configured, or when there are no mismatched rows to explain.
+ */
+export function useLayerActions(
+  layer: string,
+  rows: ActionRow[],
+  enabled: boolean,
+  openaiModel: string,
+): LayerActionsState {
+  const [state, setState] = useState<LayerActionsState>({ status: "idle", actions: {} });
+  const rowKey = rows.map((r) => r.id).join("|");
+
+  useEffect(() => {
+    if (!enabled || rows.length === 0) {
+      setState({ status: "idle", actions: {} });
+      return;
+    }
+
+    let cancelled = false;
+    setState({ status: "loading", actions: {} });
+    fetchLayerActions(layer, rows, openaiModel)
+      .then((res) => {
+        if (cancelled) return;
+        const map: Record<string, LayerAction> = {};
+        for (const a of res.actions) map[a.id] = a;
+        setState({ status: "ready", actions: map });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setState({
+          status: "error",
+          actions: {},
+          error: err instanceof ApiError ? err.message : "Could not generate actions",
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layer, rowKey, enabled, openaiModel]);
+
+  return state;
+}

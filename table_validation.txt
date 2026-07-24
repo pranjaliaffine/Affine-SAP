@@ -1,0 +1,723 @@
+"""
+table_validation.py
+===================
+
+Table-level validation using **direct SQL** on source and target business tables.
+
+System catalog / monitoring views are not used for row counts, duplicates,
+date/key ranges, freshness, checksums, or content-volume proxies — only
+``SELECT`` (and cross-table ``NOT EXISTS``) against the compared tables.
+
+Primary/business key column names still come from schema metadata
+(``SYS.CONSTRAINTS`` via :mod:`metadata`) to build safe key-based SQL.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from hdbcli import dbapi
+
+from config import TableRef, TableValidationConfig
+from metadata import TableMetadata
+
+logger = logging.getLogger(__name__)
+
+TableMetrics = Dict[str, Any]
+
+_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+# Metric catalog for report tables (purpose + SQL method).
+METRIC_DEFINITIONS: Dict[str, Dict[str, str]] = {
+    "row_count": {
+        "label": "Row Count",
+        "purpose": "Detect missing or extra records after load/migration.",
+        "method": "SELECT COUNT(*) FROM <table>",
+    },
+    "duplicate_count": {
+        "label": "Duplicate Count",
+        "purpose": "Unexpected duplicate business/primary keys.",
+        "method": "SUM(GREATEST(group_count - 1, 0)) GROUP BY key columns",
+    },
+    "deleted_rows": {
+        "label": "Deleted Rows",
+        "purpose": "Source keys absent in target (records missing in target).",
+        "method": "COUNT source rows NOT EXISTS in target on key",
+    },
+    "inserted_rows": {
+        "label": "Inserted Rows",
+        "purpose": "Target keys absent in source (extra records in target).",
+        "method": "COUNT target rows NOT EXISTS in source on key",
+    },
+    "min_date": {
+        "label": "Min Date",
+        "purpose": "Missing historical data / truncated time range (lower bound).",
+        "method": "SELECT MIN(<date_column>) FROM <table>",
+    },
+    "max_date": {
+        "label": "Max Date",
+        "purpose": "Stale or incomplete load (upper bound vs source).",
+        "method": "SELECT MAX(<date_column>) FROM <table>",
+    },
+    "min_key": {
+        "label": "Min Key",
+        "purpose": "Key range validation (lower bound).",
+        "method": "SELECT MIN(key) or MIN concatenated composite key",
+    },
+    "max_key": {
+        "label": "Max Key",
+        "purpose": "Key range validation (upper bound).",
+        "method": "SELECT MAX(key) or MAX concatenated composite key",
+    },
+    "load_timestamp_max": {
+        "label": "Load Timestamp",
+        "purpose": "Freshness — latest audit/load timestamp in the table.",
+        "method": "SELECT MAX(<load_timestamp_column>) FROM <table>",
+    },
+    "logical_content_volume": {
+        "label": "Table Size (logical)",
+        "purpose": "Proxy for unexpected truncation or content loss via summed NVARCHAR lengths.",
+        "method": "SELECT SUM(LENGTH(TO_NVARCHAR(col)) ...) FROM <table>",
+    },
+    "checksum_sha256": {
+        "label": "Checksum/Hash",
+        "purpose": "Quick equality fingerprint over row content (optional).",
+        "method": "HASH_SHA256 aggregate over ordered row hashes",
+    },
+}
+
+
+class TableValidationError(Exception):
+    """Raised when table-level validation queries fail."""
+
+
+def resolve_key_columns(
+    configured: Optional[str],
+    primary_keys: Sequence[str],
+) -> List[str]:
+    """Resolve business/primary key columns for row-level checks."""
+    if configured and configured.strip():
+        columns = [c.strip() for c in configured.split(",") if c.strip()]
+        for col in columns:
+            _assert_identifier(col, "VALIDATION_KEY_COLUMNS")
+        return columns
+    if primary_keys:
+        return list(primary_keys)
+    return []
+
+
+def _keys_present_on_both(
+    key_columns: Sequence[str],
+    source_metadata: TableMetadata,
+    target_metadata: TableMetadata,
+) -> List[str]:
+    """Return key columns that exist on both source and target metadata."""
+    return [
+        col
+        for col in key_columns
+        if col in source_metadata and col in target_metadata
+    ]
+
+
+def _primary_keys_usable_on_both(
+    source_pk: Sequence[str],
+    target_pk: Sequence[str],
+    source_metadata: TableMetadata,
+    target_metadata: TableMetadata,
+) -> List[str]:
+    """Pick primary-key columns usable for cross-table key SQL."""
+    if source_pk and all(c in source_metadata and c in target_metadata for c in source_pk):
+        return list(source_pk)
+    if target_pk and all(c in source_metadata and c in target_metadata for c in target_pk):
+        return list(target_pk)
+    return []
+
+
+def resolve_diff_key_columns(
+    validation: TableValidationConfig,
+    source_metadata: TableMetadata,
+    target_metadata: TableMetadata,
+    source_pk: Sequence[str],
+    target_pk: Sequence[str],
+) -> Tuple[List[str], Optional[str]]:
+    """Resolve key columns for table-level metrics with metadata checks.
+
+    Uses configured ``VALIDATION_KEY_COLUMNS`` when every named column exists on
+    both tables. If configured keys are missing, falls back to primary keys when
+    those are usable on both sides. Otherwise raises :class:`TableValidationError`
+    with an actionable message (avoids invalid-column SQL errors).
+    """
+    configured = resolve_key_columns(validation.key_columns, ())
+    note: Optional[str] = None
+
+    if configured:
+        usable = _keys_present_on_both(configured, source_metadata, target_metadata)
+        if usable:
+            return usable, note
+
+        pk_keys = _primary_keys_usable_on_both(
+            source_pk, target_pk, source_metadata, target_metadata
+        )
+        if pk_keys:
+            note = (
+                f"Configured key column(s) {configured} are not present on both "
+                f"tables; using primary key column(s) {pk_keys} instead."
+            )
+            logger.warning(note)
+            return pk_keys, note
+
+        missing_src = [c for c in configured if c not in source_metadata]
+        missing_tgt = [c for c in configured if c not in target_metadata]
+        raise TableValidationError(
+            "Primary/business key columns are invalid for these tables. "
+            f"Configured: {configured}. "
+            f"Missing on source: {missing_src or 'none'}. "
+            f"Missing on target: {missing_tgt or 'none'}. "
+            "Update Primary / business key columns in the UI (or set a primary key "
+            "in HANA)."
+        )
+
+    pk_keys = _primary_keys_usable_on_both(
+        source_pk, target_pk, source_metadata, target_metadata
+    )
+    if pk_keys:
+        return pk_keys, note
+
+    return [], note
+
+
+def infer_date_column(metadata: TableMetadata) -> Optional[str]:
+    """Pick the first DATE / TIMESTAMP column for min/max date checks."""
+    for name, attrs in sorted(
+        metadata.items(), key=lambda x: x[1].get("position") or 0
+    ):
+        dtype = (attrs.get("datatype") or "").upper()
+        if dtype in {"DATE", "TIME", "SECONDDATE", "TIMESTAMP", "LONGDATE"}:
+            return name
+    return None
+
+
+def infer_load_timestamp_column(metadata: TableMetadata) -> Optional[str]:
+    """Guess a load/audit timestamp column from common naming patterns."""
+    patterns = (
+        "LOAD_TS",
+        "LOAD_TIMESTAMP",
+        "LOAD_DATE",
+        "LAST_UPDATED",
+        "UPDATED_AT",
+        "UPDATE_TS",
+        "CREATED_AT",
+        "CREATE_TS",
+        "ETL_TIMESTAMP",
+        "DW_TIMESTAMP",
+    )
+    upper_map = {k.upper(): k for k in metadata}
+    for pattern in patterns:
+        if pattern in upper_map:
+            return upper_map[pattern]
+    for name in metadata:
+        upper = name.upper()
+        if "LOAD" in upper and any(t in upper for t in ("TS", "TIME", "DATE")):
+            return name
+    return None
+
+
+def collect_table_metrics(
+    connection: dbapi.Connection,
+    table: TableRef,
+    metadata: TableMetadata,
+    validation: TableValidationConfig,
+    key_columns: Sequence[str],
+) -> TableMetrics:
+    """Run direct-SQL table-level metrics for one table."""
+    qualified = _qualified_name(table.schema, table.table)
+    logger.info("Collecting table-level metrics (direct SQL) for %s", qualified)
+
+    date_column = validation.date_column or infer_date_column(metadata)
+    if date_column and date_column not in metadata:
+        logger.warning(
+            "Date column '%s' not found on %s.%s; inferring from metadata.",
+            date_column,
+            table.schema,
+            table.table,
+        )
+        date_column = infer_date_column(metadata)
+    load_column = validation.load_timestamp_column or infer_load_timestamp_column(
+        metadata
+    )
+
+    metrics: TableMetrics = {
+        "schema": table.schema,
+        "table": table.table,
+        "key_columns": list(key_columns),
+        "date_column_used": date_column,
+        "load_timestamp_column_used": load_column,
+        "sql_only": True,
+    }
+
+    metrics["row_count"] = _scalar(
+        connection, f"SELECT COUNT(*) FROM {qualified}", (), "row_count"
+    )
+
+    if key_columns:
+        metrics["duplicate_count"] = _duplicate_count(
+            connection, qualified, key_columns
+        )
+        metrics["min_key"], metrics["max_key"] = _min_max_key(
+            connection, qualified, key_columns
+        )
+    else:
+        metrics["duplicate_count"] = None
+        metrics["min_key"] = None
+        metrics["max_key"] = None
+        metrics["key_columns_note"] = (
+            "Set VALIDATION_KEY_COLUMNS or define a primary key for duplicate, "
+            "key-range, deleted, and inserted metrics."
+        )
+
+    if date_column:
+        _assert_identifier(date_column, "date column")
+        metrics["min_date"], metrics["max_date"] = _min_max_column(
+            connection, qualified, date_column
+        )
+    else:
+        metrics["min_date"] = None
+        metrics["max_date"] = None
+
+    if load_column:
+        _assert_identifier(load_column, "load timestamp column")
+        metrics["load_timestamp_max"] = _scalar(
+            connection,
+            f"SELECT MAX({_quote_ident(load_column)}) FROM {qualified}",
+            (),
+            "load_timestamp_max",
+        )
+    else:
+        metrics["load_timestamp_max"] = None
+
+    metrics["logical_content_volume"] = _logical_content_volume(
+        connection, qualified, metadata
+    )
+
+    if validation.enable_checksum and metrics["row_count"] is not None:
+        max_rows = validation.checksum_max_rows
+        row_count = int(metrics["row_count"])
+        if row_count <= max_rows:
+            metrics["checksum_sha256"] = _table_checksum(
+                connection, qualified, metadata, key_columns
+            )
+        else:
+            metrics["checksum_sha256"] = None
+            metrics["checksum_note"] = (
+                f"Skipped: row_count {row_count} exceeds "
+                f"VALIDATION_CHECKSUM_MAX_ROWS ({max_rows})."
+            )
+    else:
+        metrics["checksum_sha256"] = None
+        if not validation.enable_checksum:
+            metrics["checksum_note"] = "Disabled (VALIDATION_ENABLE_CHECKSUM=false)."
+
+    return metrics
+
+
+def compare_table_level(
+    connection: dbapi.Connection,
+    source: TableRef,
+    target: TableRef,
+    source_metrics: TableMetrics,
+    target_metrics: TableMetrics,
+    key_columns: Sequence[str],
+) -> Dict[str, Any]:
+    """Compare source vs target table-level metrics."""
+    comparison: Dict[str, Any] = {
+        "row_count": _compare_numeric(
+            source_metrics.get("row_count"),
+            target_metrics.get("row_count"),
+            "row_count",
+        ),
+        "duplicate_count": _compare_numeric(
+            source_metrics.get("duplicate_count"),
+            target_metrics.get("duplicate_count"),
+            "duplicate_count",
+        ),
+        "min_date": _compare_pair(
+            source_metrics.get("min_date"),
+            target_metrics.get("min_date"),
+        ),
+        "max_date": _compare_pair(
+            source_metrics.get("max_date"),
+            target_metrics.get("max_date"),
+        ),
+        "min_key": _compare_pair(
+            source_metrics.get("min_key"), target_metrics.get("min_key")
+        ),
+        "max_key": _compare_pair(
+            source_metrics.get("max_key"), target_metrics.get("max_key")
+        ),
+        "load_timestamp_max": _compare_pair(
+            source_metrics.get("load_timestamp_max"),
+            target_metrics.get("load_timestamp_max"),
+        ),
+        "logical_content_volume": _compare_numeric(
+            source_metrics.get("logical_content_volume"),
+            target_metrics.get("logical_content_volume"),
+            "logical_content_volume",
+        ),
+        "checksum_sha256": _compare_pair(
+            source_metrics.get("checksum_sha256"),
+            target_metrics.get("checksum_sha256"),
+        ),
+    }
+
+    if key_columns:
+        src_q = _qualified_name(source.schema, source.table)
+        tgt_q = _qualified_name(target.schema, target.table)
+        comparison["deleted_rows"] = _cross_table_key_diff(
+            connection, src_q, tgt_q, key_columns, "deleted_rows"
+        )
+        comparison["inserted_rows"] = _cross_table_key_diff(
+            connection, tgt_q, src_q, key_columns, "inserted_rows"
+        )
+    else:
+        comparison["deleted_rows"] = None
+        comparison["inserted_rows"] = None
+
+    return comparison
+
+
+def build_metrics_report_table(
+    source_metrics: TableMetrics,
+    target_metrics: TableMetrics,
+    comparison: Dict[str, Any],
+) -> List[Dict[str, Any]]:
+    """Build rows for Markdown tables: metric, purpose, source, target, match."""
+    rows: List[Dict[str, Any]] = []
+
+    per_side_keys = (
+        "row_count",
+        "duplicate_count",
+        "min_date",
+        "max_date",
+        "min_key",
+        "max_key",
+        "load_timestamp_max",
+        "logical_content_volume",
+        "checksum_sha256",
+    )
+    for key in per_side_keys:
+        defn = METRIC_DEFINITIONS[key]
+        cmp_entry = comparison.get(key)
+        if isinstance(cmp_entry, dict) and "source" in cmp_entry:
+            src_val = cmp_entry.get("source")
+            tgt_val = cmp_entry.get("target")
+            match = cmp_entry.get("match")
+            delta = cmp_entry.get("delta")
+        else:
+            src_val = source_metrics.get(key)
+            tgt_val = target_metrics.get(key)
+            match = src_val == tgt_val if src_val is not None or tgt_val is not None else None
+            delta = None
+        rows.append(
+            {
+                "metric": defn["label"],
+                "metric_key": key,
+                "purpose": defn["purpose"],
+                "sql_method": defn["method"],
+                "source": src_val,
+                "target": tgt_val,
+                "delta": delta,
+                "match": match,
+            }
+        )
+
+    for key in ("deleted_rows", "inserted_rows"):
+        defn = METRIC_DEFINITIONS[key]
+        val = comparison.get(key)
+        note = comparison.get("row_diff_note") if val is None else None
+        if key == "deleted_rows":
+            rows.append(
+                {
+                    "metric": defn["label"],
+                    "metric_key": key,
+                    "purpose": defn["purpose"],
+                    "sql_method": defn["method"],
+                    "source": val,
+                    "target": 0 if val is not None else None,
+                    "delta": val,
+                    "match": (val == 0) if val is not None else None,
+                    "note": note,
+                }
+            )
+        else:
+            rows.append(
+                {
+                    "metric": defn["label"],
+                    "metric_key": key,
+                    "purpose": defn["purpose"],
+                    "sql_method": defn["method"],
+                    "source": 0 if val is not None else None,
+                    "target": val,
+                    "delta": val,
+                    "match": (val == 0) if val is not None else None,
+                    "note": note,
+                }
+            )
+
+    return rows
+
+
+def build_table_validation_report(
+    connection: dbapi.Connection,
+    source: TableRef,
+    target: TableRef,
+    source_metadata: TableMetadata,
+    target_metadata: TableMetadata,
+    source_pk: Sequence[str],
+    target_pk: Sequence[str],
+    validation: TableValidationConfig,
+) -> Dict[str, Any]:
+    """Collect direct-SQL metrics on both tables and return a structured report."""
+    diff_keys, key_note = resolve_diff_key_columns(
+        validation,
+        source_metadata,
+        target_metadata,
+        source_pk,
+        target_pk,
+    )
+
+    source_metrics = collect_table_metrics(
+        connection, source, source_metadata, validation, diff_keys
+    )
+    target_metrics = collect_table_metrics(
+        connection, target, target_metadata, validation, diff_keys
+    )
+    comparison = compare_table_level(
+        connection,
+        source,
+        target,
+        source_metrics,
+        target_metrics,
+        diff_keys,
+    )
+    if key_note:
+        comparison["key_columns_note"] = key_note
+    if not diff_keys:
+        comparison["row_diff_note"] = (
+            comparison.get("row_diff_note")
+            or "Deleted/inserted counts need VALIDATION_KEY_COLUMNS or a primary key."
+        )
+
+    return {
+        "data_source": "direct_sql_on_business_tables",
+        "metric_definitions": METRIC_DEFINITIONS,
+        "metrics_report_table": build_metrics_report_table(
+            source_metrics, target_metrics, comparison
+        ),
+        "source": source_metrics,
+        "target": target_metrics,
+        "comparison": comparison,
+    }
+
+
+# ---------------------------------------------------------------------------
+# SQL helpers
+# ---------------------------------------------------------------------------
+
+
+def _qualified_name(schema: str, table: str) -> str:
+    _assert_identifier(schema, "schema")
+    _assert_identifier(table, "table")
+    return f"{_quote_ident(schema)}.{_quote_ident(table)}"
+
+
+def _quote_ident(name: str) -> str:
+    _assert_identifier(name, "identifier")
+    return f'"{name}"'
+
+
+def _assert_identifier(name: str, label: str) -> None:
+    if not _IDENTIFIER_RE.match(name):
+        raise TableValidationError(
+            f"Invalid {label} '{name}': only letters, digits, and underscore "
+            "are allowed."
+        )
+
+
+def _scalar(
+    connection: dbapi.Connection,
+    sql: str,
+    params: Tuple[Any, ...],
+    label: str,
+) -> Any:
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(sql, params)
+            row = cursor.fetchone()
+            return row[0] if row else None
+    except dbapi.Error as exc:
+        message = f"Failed to read {label}: {exc}"
+        logger.error(message)
+        raise TableValidationError(message) from exc
+
+
+def _duplicate_count(
+    connection: dbapi.Connection,
+    qualified: str,
+    key_columns: Sequence[str],
+) -> int:
+    key_list = ", ".join(_quote_ident(c) for c in key_columns)
+    sql = f"""
+        SELECT COALESCE(SUM(CASE WHEN cnt > 1 THEN cnt - 1 ELSE 0 END), 0)
+        FROM (
+            SELECT COUNT(*) AS cnt
+            FROM {qualified}
+            GROUP BY {key_list}
+        )
+    """
+    value = _scalar(connection, sql, (), "duplicate_count")
+    return int(value or 0)
+
+
+def _min_max_key(
+    connection: dbapi.Connection,
+    qualified: str,
+    key_columns: Sequence[str],
+) -> Tuple[Any, Any]:
+    if len(key_columns) == 1:
+        col = _quote_ident(key_columns[0])
+        return (
+            _scalar(connection, f"SELECT MIN({col}) FROM {qualified}", (), "min_key"),
+            _scalar(connection, f"SELECT MAX({col}) FROM {qualified}", (), "max_key"),
+        )
+
+    concat_expr = " || '|' || ".join(
+        f"TO_NVARCHAR({_quote_ident(c)})" for c in key_columns
+    )
+    sql = f"SELECT MIN({concat_expr}), MAX({concat_expr}) FROM {qualified}"
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(sql)
+            row = cursor.fetchone()
+            if row:
+                return row[0], row[1]
+    except dbapi.Error as exc:
+        message = f"Failed to read min/max key: {exc}"
+        logger.error(message)
+        raise TableValidationError(message) from exc
+    return None, None
+
+
+def _min_max_column(
+    connection: dbapi.Connection, qualified: str, column: str
+) -> Tuple[Any, Any]:
+    col = _quote_ident(column)
+    return (
+        _scalar(connection, f"SELECT MIN({col}) FROM {qualified}", (), "min_date"),
+        _scalar(connection, f"SELECT MAX({col}) FROM {qualified}", (), "max_date"),
+    )
+
+
+def _logical_content_volume(
+    connection: dbapi.Connection,
+    qualified: str,
+    metadata: TableMetadata,
+) -> Optional[int]:
+    """Sum of NVARCHAR lengths across all columns — direct SQL size proxy."""
+    columns = sorted(metadata.keys(), key=lambda c: metadata[c].get("position") or 0)
+    if not columns:
+        return None
+    parts = " + ".join(
+        f"LENGTH(IFNULL(TO_NVARCHAR({_quote_ident(c)}), ''))" for c in columns
+    )
+    sql = f"SELECT SUM({parts}) FROM {qualified}"
+    value = _scalar(connection, sql, (), "logical_content_volume")
+    return int(value) if value is not None else None
+
+
+def _table_checksum(
+    connection: dbapi.Connection,
+    qualified: str,
+    metadata: TableMetadata,
+    key_columns: Sequence[str],
+) -> Optional[str]:
+    columns = sorted(metadata.keys(), key=lambda c: metadata[c].get("position") or 0)
+    if not columns:
+        return None
+
+    concat = " || '|' || ".join(
+        f"IFNULL(TO_NVARCHAR({_quote_ident(c)}), '')" for c in columns
+    )
+    order_cols = key_columns if key_columns else columns[:1]
+    order = ", ".join(_quote_ident(c) for c in order_cols)
+    sql = f"""
+        SELECT HASH_SHA256(
+            STRING_AGG(
+                TO_NVARCHAR(HASH_SHA256({concat})),
+                ','
+                ORDER BY {order}
+            )
+        )
+        FROM {qualified}
+    """
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(sql)
+            row = cursor.fetchone()
+            if not row or row[0] is None:
+                return None
+            raw = row[0]
+            if isinstance(raw, (bytes, bytearray)):
+                return raw.hex()
+            return str(raw)
+    except dbapi.Error as exc:
+        logger.warning("Checksum query failed for %s: %s", qualified, exc)
+        return None
+
+
+def _cross_table_key_diff(
+    connection: dbapi.Connection,
+    from_qualified: str,
+    to_qualified: str,
+    key_columns: Sequence[str],
+    label: str,
+) -> int:
+    alias_a = "a"
+    alias_b = "b"
+    join = " AND ".join(
+        f"{alias_a}.{_quote_ident(c)} = {alias_b}.{_quote_ident(c)}"
+        for c in key_columns
+    )
+    sql = f"""
+        SELECT COUNT(*)
+        FROM {from_qualified} {alias_a}
+        WHERE NOT EXISTS (
+            SELECT 1 FROM {to_qualified} {alias_b} WHERE {join}
+        )
+    """
+    value = _scalar(connection, sql, (), label)
+    return int(value or 0)
+
+
+def _compare_numeric(source: Any, target: Any, name: str) -> Dict[str, Any]:
+    if source is None and target is None:
+        return {"source": None, "target": None, "delta": None, "match": None, "metric": name}
+    try:
+        s = int(source) if source is not None else None
+        t = int(target) if target is not None else None
+    except (TypeError, ValueError):
+        s, t = source, target
+    delta = None
+    match = s == t
+    if s is not None and t is not None and isinstance(s, int) and isinstance(t, int):
+        delta = t - s
+    return {"source": s, "target": t, "delta": delta, "match": match, "metric": name}
+
+
+def _compare_pair(source: Any, target: Any) -> Dict[str, Any]:
+    return {
+        "source": source,
+        "target": target,
+        "match": source == target if source is not None or target is not None else None,
+    }

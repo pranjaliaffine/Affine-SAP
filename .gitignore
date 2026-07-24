@@ -1,0 +1,28 @@
+# Secrets - never commit real credentials
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Generated reports
+schema_validation_report_*.md
+schema_validation_report_*.html
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Tooling artifacts
+.playwright-mcp/
+__pycache__/

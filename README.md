@@ -1,0 +1,264 @@
+# SAP HANA Schema Validation Tool
+
+A modular Python application that compares the **schema and table-level data** of
+two SAP HANA tables and optionally uses the OpenAI API to generate a
+professional, human-readable comparison report.
+
+The tool detects missing/extra columns, data type, length, precision, scale,
+nullability, default value and column-order differences, primary key mismatches,
+and table-level metrics (row counts, duplicates, key/date ranges, checksum) —
+then summarises everything with an AI-generated architect's report.
+
+You can run it from the **CLI** or a minimal **web UI**.
+
+---
+
+## Features
+
+- Reusable SAP HANA connectivity via the official `hdbcli` driver, with
+  robust error handling (auth failure, network failure, invalid credentials,
+  timeout, unexpected exceptions).
+- Metadata extraction from `SYS.TABLE_COLUMNS`.
+- Primary key extraction from the SAP HANA system catalog (`SYS.CONSTRAINTS`).
+- Pure, unit-testable schema comparison producing a structured JSON report.
+- Direct-SQL table-level validation (row counts, duplicates, deleted/inserted
+  keys, date/key ranges, load timestamp, optional checksum).
+- OpenAI integration (latest SDK) that turns the JSON into a concise report.
+- Minimal React UI to enter table/validation options and view layered results.
+- Clean console output, logging, type hints, docstrings, and no hardcoded
+  secrets.
+
+---
+
+## Project Structure
+
+```
+table_validation/
+├── main.py               # CLI entry point
+├── api.py                # FastAPI web layer
+├── validation_runner.py  # Shared validation orchestration (CLI + UI)
+├── hana_connection.py    # SAP HANA connectivity
+├── metadata.py           # Metadata + primary key extraction
+├── schema_compare.py     # Schema comparison logic
+├── table_validation.py   # Table-level (direct SQL) validation
+├── llm_summary.py        # OpenAI integration
+├── config.py             # Environment-based configuration
+├── frontend/             # React (Vite) UI
+├── requirements.txt
+├── .env.example
+├── .gitignore
+└── README.md
+```
+
+---
+
+## Installation
+
+1. **Clone / copy** the project, then create and activate a virtual
+   environment:
+
+   ```bash
+   python -m venv .venv
+   # Windows (PowerShell)
+   .venv\Scripts\Activate.ps1
+   # macOS / Linux
+   source .venv/bin/activate
+   ```
+
+2. **Install Python dependencies:**
+
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+3. **(UI only)** Install frontend dependencies:
+
+   ```bash
+   cd frontend
+   npm install
+   cd ..
+   ```
+
+---
+
+## SAP HANA Configuration
+
+You need a database user with read access to the target schemas and to the
+`SYS` catalog views (`SYS.TABLE_COLUMNS`, `SYS.CONSTRAINTS`).
+
+| Setting     | Description                                             |
+| ----------- | ------------------------------------------------------- |
+| Host        | HANA server hostname / IP                               |
+| Port        | `30015` (on-premise, tenant DB) or `443` (HANA Cloud)   |
+| User        | Database user                                           |
+| Password    | Database password                                       |
+| Encryption  | Required (`true`) for HANA Cloud                        |
+
+---
+
+## OpenAI Configuration
+
+The LLM summary is generated via the standard **OpenAI API** using the
+official SDK (`from openai import OpenAI`).
+
+- Create or use an OpenAI project API key.
+- Set `OPENAI_API_KEY` in your `.env`.
+- Optionally set `OPENAI_MODEL` if you want a different model name.
+- In the UI you can turn off “Run AI summary” and still view raw Layer 1 / Layer 2 results.
+
+---
+
+## Environment Variables
+
+Copy `.env.example` to `.env` and fill in real values:
+
+```bash
+cp .env.example .env
+```
+
+| Variable                  | Required | Default | Description                          |
+| ------------------------- | -------- | ------- | ------------------------------------ |
+| `HANA_HOST`               | ✅       | —       | SAP HANA host                        |
+| `HANA_PORT`               | ❌       | `30015` | SQL port                             |
+| `HANA_USER`               | ✅       | —       | Database user                        |
+| `HANA_PASSWORD`           | ✅       | —       | Database password                    |
+| `HANA_ENCRYPT`            | ❌       | `true`  | Enable TLS                           |
+| `HANA_SSL_VALIDATE_CERT`  | ❌       | `true`  | Validate server certificate          |
+| `HANA_CONNECT_TIMEOUT_MS` | ❌       | `30000` | Connection timeout (ms)              |
+| `OPENAI_API_KEY`          | ✅*      | —       | OpenAI project API key (*if AI on)   |
+| `OPENAI_MODEL`            | ❌       | `gpt-5` | OpenAI model name                    |
+| `VALIDATION_KEY_COLUMNS`  | ❌       | see config | Comma-separated business/PK columns |
+| `VALIDATION_DATE_COLUMN`  | ❌       | see config | Min/max date column                |
+| `VALIDATION_LOAD_TIMESTAMP_COLUMN` | ❌ | —    | Optional load/audit timestamp column |
+| `VALIDATION_ENABLE_CHECKSUM` | ❌    | `false` | Enable row fingerprint               |
+| `VALIDATION_CHECKSUM_MAX_ROWS` | ❌  | `500000`| Skip checksum above this row count |
+
+> **Security:** `.env` is git-ignored. Never commit real credentials.
+> Connection secrets stay in `.env`; the UI collects source/target tables and validation options at run time.
+
+---
+
+## Running the CLI
+
+`main.py` still reads source/target table names from environment variables. If
+you want to use the CLI, export or set:
+
+- `SOURCE_SCHEMA`
+- `SOURCE_TABLE`
+- `TARGET_SCHEMA`
+- `TARGET_TABLE`
+
+```bash
+python main.py
+```
+
+Logs are written to **stderr**; the formatted report is written to
+**stdout**, so you can redirect the report independently:
+
+```bash
+python main.py > report.txt
+```
+
+---
+
+## Running the Web UI
+
+Keep HANA (and optionally OpenAI) credentials in `.env`. Source / target table
+selection now comes from the frontend only, so you do not need
+`SOURCE_SCHEMA`, `SOURCE_TABLE`, `TARGET_SCHEMA`, or `TARGET_TABLE` in `.env`
+for the web UI.
+
+### Development (hot reload)
+
+Terminal 1 — API:
+
+```bash
+uvicorn api:app --reload --port 8000
+```
+
+Terminal 2 — React (Vite proxies `/api` → port 8000):
+
+```bash
+cd frontend
+npm run dev
+```
+
+Open **http://localhost:5173**.
+
+### Production-style (single server)
+
+```bash
+cd frontend
+npm run build
+cd ..
+uvicorn api:app --host 0.0.0.0 --port 8000
+```
+
+Open **http://localhost:8000**. FastAPI serves `frontend/dist` when the build exists.
+
+### What the UI shows
+
+After a run:
+
+1. **Overall** — source vs target, status chip, timestamp  
+2. **Layer 1 – Schema Validation** — missing/extra columns, attribute diffs, PK  
+3. **Layer 2 – Table-Level Validation** — metrics with source / target / delta / status  
+4. **AI Summary** — Markdown report (if enabled)  
+5. **Raw JSON** — optional debug accordion  
+
+Config, connection, metadata, and table-validation errors appear as banners
+without crashing the page.
+
+---
+
+## Sample Output
+
+```
+========== SOURCE TABLE ==========
+Schema : SALES
+Table  : CUSTOMER
+
+========== TARGET TABLE ==========
+Schema : SALES_QA
+Table  : CUSTOMER
+
+========== RAW COMPARISON ==========
+{
+  "column_order_difference": [],
+  "datatype_difference": [
+    {
+      "column": "CUSTOMER_NAME",
+      "source": "NVARCHAR",
+      "target": "VARCHAR"
+    }
+  ],
+  ...
+}
+
+========== AI SUMMARY ==========
+- Schema Health: Moderate — core structure intact but with notable drift.
+...
+```
+
+---
+
+## Exit Codes
+
+| Code | Meaning                          |
+| ---- | -------------------------------- |
+| `0`  | Success                          |
+| `1`  | Unexpected fatal error           |
+| `2`  | Configuration error              |
+| `3`  | SAP HANA connection error        |
+| `4`  | Metadata extraction error        |
+| `5`  | Table-level validation error     |
+
+---
+
+## Notes
+
+- All catalog queries are **parameterised** to avoid SQL injection.
+- If the OpenAI call fails, the tool still returns the raw JSON comparison and
+  degrades gracefully with an explanatory message.
+- The database connection is always closed in a `finally` block.
+- CLI and UI share `validation_runner.run_validation(...)`.
