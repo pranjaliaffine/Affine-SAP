@@ -123,6 +123,7 @@ export async function fetchColumnLevel(payload: ValidatePayload): Promise<Column
     source_table: payload.source_table,
     target_schema: payload.target_schema,
     target_table: payload.target_table,
+    include_string_char_metrics: payload.include_string_char_metrics,
   });
 }
 

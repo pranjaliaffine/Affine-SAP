@@ -16,6 +16,7 @@ const EMPTY_FORM: ValidatePayload = {
   load_timestamp_column: "",
   enable_checksum: false,
   checksum_max_rows: 500_000,
+  include_string_char_metrics: false,
   openai_model: "gpt-5",
 };
 
@@ -53,6 +54,7 @@ export default function App() {
           load_timestamp_column: defaults.load_timestamp_column,
           enable_checksum: defaults.enable_checksum,
           checksum_max_rows: defaults.checksum_max_rows,
+          include_string_char_metrics: false,
           openai_model: defaults.openai_model,
         });
         setMeta({

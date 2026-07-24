@@ -447,6 +447,14 @@ export function ValidationForm({
               />
               Enable checksum
             </label>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={value.include_string_char_metrics}
+                onChange={(e) => set("include_string_char_metrics", e.target.checked)}
+              />
+              Include string character-class metrics (Layer 3, slower on large tables)
+            </label>
             <Field
               label="OpenAI model"
               value={value.openai_model}
@@ -457,6 +465,11 @@ export function ValidationForm({
           <p className="hint">
             The AI summary is generated on demand when you expand the AI Summary section below the
             results — it's not part of this run.
+          </p>
+          <p className="hint">
+            String character-class metrics (special/numeric/alpha-only, mixed, case) use row-by-row
+            regex and measured as the dominant cost of Layer 3 on wide/large tables — off by default;
+            other string metrics (null/blank/distinct/length/whitespace) are unaffected either way.
           </p>
           <p className="hint">
             HANA credentials stay in <code>.env</code>

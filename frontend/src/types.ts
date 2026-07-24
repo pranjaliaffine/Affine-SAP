@@ -27,6 +27,10 @@ export interface ValidatePayload {
   load_timestamp_column: string;
   enable_checksum: boolean;
   checksum_max_rows: number;
+  // Layer 3 only — the 6 LIKE_REGEXPR string character-class metrics are the
+  // dominant cost of that query on wide/large tables (measured 30-90s+ vs
+  // <1s for everything else); off by default, opt-in via a checkbox.
+  include_string_char_metrics: boolean;
   // Not sent to /api/validate (which never runs the LLM) — carried on the
   // form so it's available when the AI Summary section is opened and
   // /api/ai-summary is called on demand.

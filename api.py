@@ -155,6 +155,17 @@ class TableLevelRequest(TableRefRequest):
     checksum_max_rows: int = Field(default=500_000, ge=1)
 
 
+class ColumnLevelRequest(TableRefRequest):
+    """Layer 3 payload — adds the string character-class metrics toggle.
+
+    Those 6 metrics are LIKE_REGEXPR-based and measured as the dominant cost
+    of Layer 3 on wide/large tables (30-90s+ vs <1s for everything else) —
+    opt-in via the UI checkbox rather than always computed.
+    """
+
+    include_string_char_metrics: bool = False
+
+
 class AiSummaryRequest(BaseModel):
     """Payload for an on-demand AI summary over an already-computed comparison."""
 
@@ -336,7 +347,7 @@ def validate_table(body: TableLevelRequest) -> Dict[str, Any]:
 
 
 @app.post("/api/validate/column")
-def validate_column(body: TableRefRequest) -> Dict[str, Any]:
+def validate_column(body: ColumnLevelRequest) -> Dict[str, Any]:
     """Layer 3 only (numeric/string/date/boolean column profiling) — computed on demand."""
     connection = None
     timings: Dict[str, float] = {}
@@ -351,7 +362,13 @@ def validate_column(body: TableRefRequest) -> Dict[str, Any]:
             target_metadata, _ = get_table_snapshot(connection, target.schema, target.table)
 
         column_level_validation = build_column_level_report(
-            connection, source, target, source_metadata, target_metadata, timings=timings
+            connection,
+            source,
+            target,
+            source_metadata,
+            target_metadata,
+            timings=timings,
+            include_string_char_metrics=body.include_string_char_metrics,
         )
         timings["total"] = round(sum(v for k, v in timings.items() if k != "total"), 3)
         return _json_safe(

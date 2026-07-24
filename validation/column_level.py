@@ -31,6 +31,8 @@ from validation.metric_definitions import (
     _BOOLEAN_AGG_SQL_TEMPLATES,
     _COLUMN_AGG_SQL_TEMPLATES,
     _DATE_AGG_SQL_TEMPLATES,
+    _EXPENSIVE_STRING_METRIC_FIELDS,
+    _EXPENSIVE_STRING_SQL_FIELDS,
     _FLOAT_TOLERANT_FIELDS,
     _SQL_COLUMN_METRIC_FIELDS,
     _STRING_AGG_SQL_TEMPLATES,
@@ -185,8 +187,12 @@ def _derive_string_columns(
             "numeric_only_count": vals.get("numeric_only_count"),
             "alphabetic_only_count": vals.get("alphabetic_only_count"),
             "mixed_count": vals.get("mixed_count"),
-            "uppercase_pct": round(100.0 * upper / non_null, 2) if non_null else None,
-            "lowercase_pct": round(100.0 * lower / non_null, 2) if non_null else None,
+            "uppercase_pct": (
+                round(100.0 * upper / non_null, 2) if non_null and upper is not None else None
+            ),
+            "lowercase_pct": (
+                round(100.0 * lower / non_null, 2) if non_null and lower is not None else None
+            ),
             "leading_space_count": vals.get("leading_space_count"),
             "trailing_space_count": vals.get("trailing_space_count"),
         }
@@ -286,6 +292,8 @@ def collect_all_column_aggregates(
     connection: dbapi.Connection,
     qualified: str,
     metadata: TableMetadata,
+    *,
+    include_string_char_metrics: bool = True,
 ) -> Dict[str, Dict[str, Any]]:
     """Numeric + string + date + boolean column profiling for one table in a
     SINGLE SQL round-trip (instead of one round-trip per type). Every field
@@ -293,6 +301,11 @@ def collect_all_column_aggregates(
     table with no GROUP BY, so they can all ride in one SELECT. Returns
     {"numeric": {...}, "string": {...}, "date": {...}, "boolean": {...}},
     each shaped like the corresponding single-type collect_*_aggregates().
+
+    ``include_string_char_metrics=False`` drops the 6 LIKE_REGEXPR-based
+    string metrics (special/numeric-only/alphabetic-only/mixed/upper/lower)
+    from the SELECT entirely — measured as the dominant cost of this query
+    on wide/large tables, since every other field here is a plain aggregate.
     """
     numeric_columns = _numeric_columns(metadata)
     string_columns = _string_columns(metadata)
@@ -319,6 +332,8 @@ def collect_all_column_aggregates(
                 labels.extend(f"numeric::{col}::{field}" for field in _SQL_COLUMN_METRIC_FIELDS)
         else:
             fields = tuple(templates.keys())
+            if type_name == "string" and not include_string_char_metrics:
+                fields = tuple(f for f in fields if f not in _EXPENSIVE_STRING_SQL_FIELDS)
             for col in columns:
                 c = _quote_ident(col)
                 select_parts.extend(templates[f].format(c=c) for f in fields)
@@ -364,26 +379,31 @@ def build_column_level_report(
     source_metadata: TableMetadata,
     target_metadata: TableMetadata,
     timings: Optional[Dict[str, float]] = None,
+    *,
+    include_string_char_metrics: bool = True,
 ) -> Dict[str, Any]:
     """Layer 3: per-column profiling for every numeric, string, date, and
     boolean column — ONE batched query per table (2 queries total,
-    regardless of how many columns or types exist)."""
+    regardless of how many columns or types exist).
+
+    ``include_string_char_metrics=False`` skips the 6 regex-based string
+    character-class metrics (see :func:`collect_all_column_aggregates`) —
+    the dominant cost of this report on wide/large tables.
+    """
     if timings is None:
         timings = {}
 
     src_q = _qualified_name(source.schema, source.table)
     tgt_q = _qualified_name(target.schema, target.table)
 
-    # NOTE: running these two concurrently (separate connection, thread pool)
-    # was tried and measured slower, not faster -- the HANA instance appears
-    # to serialize/contend on the underlying compute for two simultaneous
-    # regex-heavy full-table scans, so each query individually took longer
-    # and total wall time was flat-to-worse. Reverted; see column_aggregates
-    # step timings if you want to re-check on a less contended instance.
     with timed(timings, "column_aggregates_source"):
-        source_all = collect_all_column_aggregates(connection, src_q, source_metadata)
+        source_all = collect_all_column_aggregates(
+            connection, src_q, source_metadata, include_string_char_metrics=include_string_char_metrics
+        )
     with timed(timings, "column_aggregates_target"):
-        target_all = collect_all_column_aggregates(connection, tgt_q, target_metadata)
+        target_all = collect_all_column_aggregates(
+            connection, tgt_q, target_metadata, include_string_char_metrics=include_string_char_metrics
+        )
 
     source_numeric, source_string, source_date, source_boolean = (
         source_all["numeric"], source_all["string"], source_all["date"], source_all["boolean"]
@@ -392,6 +412,12 @@ def build_column_level_report(
         target_all["numeric"], target_all["string"], target_all["date"], target_all["boolean"]
     )
 
+    string_metric_fields = tuple(STRING_METRIC_DEFINITIONS.keys())
+    if not include_string_char_metrics:
+        string_metric_fields = tuple(
+            f for f in string_metric_fields if f not in _EXPENSIVE_STRING_METRIC_FIELDS
+        )
+
     with timed(timings, "column_level_comparison"):
         numeric_comparison = compare_type_aggregates(
             source_numeric, target_numeric, COLUMN_METRIC_FIELDS, _FLOAT_TOLERANT_FIELDS
@@ -399,7 +425,7 @@ def build_column_level_report(
         string_comparison = compare_type_aggregates(
             source_string,
             target_string,
-            tuple(STRING_METRIC_DEFINITIONS.keys()),
+            string_metric_fields,
             _STRING_FLOAT_TOLERANT_FIELDS,
         )
         date_comparison = compare_type_aggregates(

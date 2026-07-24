@@ -228,6 +228,33 @@ _STRING_AGG_SQL_TEMPLATES: Dict[str, str] = {
 }
 _STRING_FLOAT_TOLERANT_FIELDS = {"avg_length", "uppercase_pct", "lowercase_pct"}
 
+# The 6 character-class metrics all use LIKE_REGEXPR, evaluated row-by-row —
+# measured as the dominant cost of Layer 3 on wide/large tables (a single
+# regex-heavy merged query can take 30-90s+ on a ~100k-row table with a
+# dozen+ string columns, vs <1s for the plain aggregates). Optional, toggled
+# via the "Include string character-class metrics" checkbox in the UI.
+# Two views on the same concept: raw SQL template field names (used to trim
+# the SELECT list) vs. exposed metric_definitions keys (used to trim the
+# comparison/report output) — upper_count/lower_count are intermediate SQL
+# fields that never appear as their own metric row (see uppercase_pct/
+# lowercase_pct in STRING_METRIC_DEFINITIONS above).
+_EXPENSIVE_STRING_SQL_FIELDS = {
+    "special_char_count",
+    "numeric_only_count",
+    "alphabetic_only_count",
+    "mixed_count",
+    "upper_count",
+    "lower_count",
+}
+_EXPENSIVE_STRING_METRIC_FIELDS = {
+    "special_char_count",
+    "numeric_only_count",
+    "alphabetic_only_count",
+    "mixed_count",
+    "uppercase_pct",
+    "lowercase_pct",
+}
+
 # ---------------------------------------------------------------------------
 # Date columns
 # ---------------------------------------------------------------------------
