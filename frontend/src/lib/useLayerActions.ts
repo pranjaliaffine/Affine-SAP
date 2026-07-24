@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, fetchLayerActions } from "../api";
-import type { LayerAction } from "../types";
+import type { LayerAction, LayerActionsResponse } from "../types";
+import { buildLlmCacheKey, getCachedLlmResponse, setCachedLlmResponse } from "./llmResponseCache";
 import { recordLlmUsage, type UsageCategory } from "./sessionUsage";
 
 function categoryForLayer(layer: string): UsageCategory {
@@ -33,11 +34,24 @@ export function useLayerActions(
   openaiModel: string,
 ): LayerActionsState {
   const [state, setState] = useState<LayerActionsState>({ status: "idle", actions: {} });
-  const rowKey = rows.map((r) => r.id).join("|");
+  // Full row content (not just ids) — two runs can share row ids (e.g. the
+  // same metric_key) but have different source/target/delta values, so the
+  // cache must key on the actual request content to never serve a stale
+  // action for genuinely different data.
+  const rowKey = JSON.stringify(rows);
 
   useEffect(() => {
     if (!enabled || rows.length === 0) {
       setState({ status: "idle", actions: {} });
+      return;
+    }
+
+    const cacheKey = buildLlmCacheKey("layer-actions", layer, openaiModel, rowKey);
+    const cached = getCachedLlmResponse<LayerActionsResponse>(cacheKey);
+    if (cached) {
+      const map: Record<string, LayerAction> = {};
+      for (const a of cached.actions) map[a.id] = a;
+      setState({ status: "ready", actions: map });
       return;
     }
 
@@ -46,6 +60,7 @@ export function useLayerActions(
     setState({ status: "loading", actions: {} });
     fetchLayerActions(layer, rows, openaiModel)
       .then((res) => {
+        setCachedLlmResponse(cacheKey, res);
         recordLlmUsage(
           categoryForLayer(layer),
           res.token_usage,

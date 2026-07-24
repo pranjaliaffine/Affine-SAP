@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, fetchAiSummary, fetchColumnLevel, fetchTableLevel } from "../api";
 import type { AiState } from "../lib/aiState";
+import { buildLlmCacheKey, getCachedLlmResponse, setCachedLlmResponse } from "../lib/llmResponseCache";
 import { recordLlmUsage } from "../lib/sessionUsage";
 import type {
+  AiSummaryResponse,
   ColumnLevelValidation,
   TableLevelValidation,
   Timings,
@@ -117,13 +119,24 @@ export function ReportView({ result, payload, openaiModel, aiConfigured }: Repor
     try {
       const [tableData, columnData] = await Promise.all([ensureTableLevel(), ensureColumnLevel()]);
       const combinedTableLevel = { ...tableData, column_level_validation: columnData };
-      const res = await fetchAiSummary(result.schema_comparison, combinedTableLevel, openaiModel);
-      recordLlmUsage(
-        "ai_summary",
-        res.token_usage,
-        res.estimated_cost_usd,
-        (performance.now() - startedAt) / 1000,
+      const cacheKey = buildLlmCacheKey(
+        "ai-summary",
+        openaiModel,
+        result.schema_comparison,
+        combinedTableLevel,
       );
+      const cached = getCachedLlmResponse<AiSummaryResponse>(cacheKey);
+      const res =
+        cached ?? (await fetchAiSummary(result.schema_comparison, combinedTableLevel, openaiModel));
+      if (!cached) {
+        setCachedLlmResponse(cacheKey, res);
+        recordLlmUsage(
+          "ai_summary",
+          res.token_usage,
+          res.estimated_cost_usd,
+          (performance.now() - startedAt) / 1000,
+        );
+      }
       setAi({
         status: "ready",
         text: res.ai_summary,
