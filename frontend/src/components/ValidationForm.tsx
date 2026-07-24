@@ -73,17 +73,31 @@ function MultiSelectField({
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const opts = Array.from(new Set([...options, ...values]));
+  const isDisabled = Boolean(disabled || loading || opts.length === 0);
 
   useEffect(() => {
     if (!open) return;
-    const onClickOutside = (e: MouseEvent) => {
+
+    const onPointerDown = (e: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
     };
-    document.addEventListener("mousedown", onClickOutside);
-    return () => document.removeEventListener("mousedown", onClickOutside);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, [open]);
+
+  useEffect(() => {
+    if (isDisabled) setOpen(false);
+  }, [isDisabled]);
 
   const toggle = (opt: string) => {
     onChange(values.includes(opt) ? values.filter((v) => v !== opt) : [...values, opt]);
@@ -98,34 +112,51 @@ function MultiSelectField({
         : "None selected";
 
   return (
-    <label className="field">
+    <div className="field">
       <span className="field-label">{label}</span>
-      <div className="check-dropdown" ref={containerRef}>
+      <div
+        className={open ? "check-dropdown check-dropdown-open" : "check-dropdown"}
+        ref={containerRef}
+      >
         <button
           type="button"
           className="select-input check-dropdown-trigger"
-          disabled={disabled || loading || opts.length === 0}
+          disabled={isDisabled}
+          aria-haspopup="listbox"
+          aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
         >
           <span className="check-dropdown-summary">{summary}</span>
         </button>
         {open ? (
-          <div className="check-dropdown-panel">
-            {opts.map((opt) => (
-              <label key={opt} className="check-dropdown-option">
-                <input
-                  type="checkbox"
-                  checked={values.includes(opt)}
-                  onChange={() => toggle(opt)}
-                />
-                <span>{opt}</span>
-              </label>
-            ))}
+          <div className="check-dropdown-panel" role="listbox" aria-multiselectable="true" aria-label={label}>
+            {opts.map((opt) => {
+              const selected = values.includes(opt);
+              return (
+                <div
+                  key={opt}
+                  role="option"
+                  aria-selected={selected}
+                  className={
+                    selected
+                      ? "check-dropdown-option check-dropdown-option-selected"
+                      : "check-dropdown-option"
+                  }
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    toggle(opt);
+                  }}
+                >
+                  <input type="checkbox" checked={selected} readOnly tabIndex={-1} />
+                  <span>{opt}</span>
+                </div>
+              );
+            })}
           </div>
         ) : null}
       </div>
       {hint ? <span className="hint">{hint}</span> : null}
-    </label>
+    </div>
   );
 }
 

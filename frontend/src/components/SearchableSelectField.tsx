@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 function ensureOption(options: string[], current: string): string[] {
   const v = current.trim();
@@ -35,18 +35,33 @@ export function SearchableSelectField({
 }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
   const opts = ensureOption(options, value);
+  const isDisabled = Boolean(disabled || loading || opts.length === 0);
 
   useEffect(() => {
     if (!open) return;
-    const onClickOutside = (e: MouseEvent) => {
+
+    const onPointerDown = (e: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
     };
-    document.addEventListener("mousedown", onClickOutside);
-    return () => document.removeEventListener("mousedown", onClickOutside);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, [open]);
+
+  useEffect(() => {
+    if (isDisabled) setOpen(false);
+  }, [isDisabled]);
 
   const summary = value
     ? formatOption
@@ -56,40 +71,63 @@ export function SearchableSelectField({
       ? "Loading…"
       : emptyLabel;
 
+  const selectOption = (opt: string) => {
+    onChange(opt);
+    setOpen(false);
+  };
+
   return (
-    <label className={className ? `field ${className}` : "field"}>
+    <div className={className ? `field ${className}` : "field"}>
       <span className="field-label">{label}</span>
-      <div className="check-dropdown" ref={containerRef}>
+      <div
+        className={open ? "check-dropdown check-dropdown-open" : "check-dropdown"}
+        ref={containerRef}
+      >
         <button
           type="button"
           className="select-input check-dropdown-trigger"
-          disabled={disabled || loading || opts.length === 0}
+          disabled={isDisabled}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
           onClick={() => setOpen((o) => !o)}
         >
           <span className="check-dropdown-summary">{summary}</span>
         </button>
         {open ? (
-          <div className="check-dropdown-panel">
-            {opts.map((opt) => (
-              <div
-                key={opt}
-                className={
-                  opt === value
-                    ? "check-dropdown-option check-dropdown-option-selected"
-                    : "check-dropdown-option"
-                }
-                onClick={() => {
-                  onChange(opt);
-                  setOpen(false);
-                }}
-              >
-                <span>{formatOption ? formatOption(opt) : opt}</span>
-              </div>
-            ))}
+          <div
+            id={listId}
+            className="check-dropdown-panel"
+            role="listbox"
+            aria-label={label}
+          >
+            {opts.map((opt) => {
+              const selected = opt === value;
+              return (
+                <div
+                  key={opt}
+                  role="option"
+                  aria-selected={selected}
+                  className={
+                    selected
+                      ? "check-dropdown-option check-dropdown-option-selected"
+                      : "check-dropdown-option"
+                  }
+                  onMouseDown={(e) => {
+                    // Prevent the trigger from receiving a synthetic click via
+                    // focus changes; selection closes the menu immediately.
+                    e.preventDefault();
+                    selectOption(opt);
+                  }}
+                >
+                  <span>{formatOption ? formatOption(opt) : opt}</span>
+                </div>
+              );
+            })}
           </div>
         ) : null}
       </div>
       {hint ? <span className="hint">{hint}</span> : null}
-    </label>
+    </div>
   );
 }

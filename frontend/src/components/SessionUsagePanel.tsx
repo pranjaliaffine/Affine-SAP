@@ -5,6 +5,8 @@ interface SessionUsagePanelProps {
   schemaTimings?: Timings;
   tableTimings?: Timings;
   columnTimings?: Timings;
+  sourceTable?: string;
+  targetTable?: string;
 }
 
 const ROWS: { category: UsageCategory; label: string }[] = [
@@ -27,14 +29,15 @@ function formatCost(usd: number): string {
   return usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`;
 }
 
-/** Session-wide (this page load, not just the latest run) breakdown of data-
- * fetch time per layer plus every LLM call made so far — AI Summary
- * generations and per-row layer-actions calls alike, which otherwise never
- * surface a combined token/cost total anywhere in the UI. */
+/** Per-run breakdown of data-fetch time plus every LLM call for the currently
+ * selected source/target tables. Resets when tables change, a new validation
+ * run starts, or the page is refreshed. */
 export function SessionUsagePanel({
   schemaTimings,
   tableTimings,
   columnTimings,
+  sourceTable,
+  targetTable,
 }: SessionUsagePanelProps) {
   const usage = useSessionUsage();
   const fetchTimes: Record<UsageCategory, number | null> = {
@@ -53,6 +56,11 @@ export function SessionUsagePanel({
 
   return (
     <div className="table-scroll">
+      {sourceTable && targetTable ? (
+        <p className="hint run-usage-tables">
+          Tables: <code>{sourceTable}</code> vs <code>{targetTable}</code>
+        </p>
+      ) : null}
       <table className="timing-table">
         <thead>
           <tr>
@@ -100,7 +108,7 @@ export function SessionUsagePanel({
           })}
           <tr className="timing-total-row">
             <td>
-              <strong>Session total</strong>
+              <strong>Run total</strong>
             </td>
             <td>
               <code>{formatSeconds(totalFetchTime)}</code>
@@ -123,8 +131,8 @@ export function SessionUsagePanel({
         </tbody>
       </table>
       <p className="hint">
-        Cumulative for this browser session — includes every AI Summary generation and per-row
-        action call so far, not just the most recent one.
+        Tokens for this validation run only. Changing tables, starting a new run, or refreshing the
+        page resets the counters.
       </p>
     </div>
   );

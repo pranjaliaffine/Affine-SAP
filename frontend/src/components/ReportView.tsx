@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, fetchAiSummary, fetchColumnLevel, fetchTableLevel } from "../api";
 import type { AiState } from "../lib/aiState";
 import { buildLlmCacheKey, getCachedLlmResponse, setCachedLlmResponse } from "../lib/llmResponseCache";
-import { recordLlmUsage } from "../lib/sessionUsage";
+import { beginRunUsage, buildRunUsageKey, recordLlmUsage } from "../lib/sessionUsage";
 import type {
   AiSummaryResponse,
   ColumnLevelValidation,
@@ -62,8 +62,18 @@ export function ReportView({ result, payload, openaiModel, aiConfigured }: Repor
   const generatedForRef = useRef<string | null>(null);
 
   // A new validation run invalidates any previously fetched layers/summary —
-  // the user re-selects a layer to (re-)extract it for the new run.
+  // the user re-selects a layer to (re-)extract it for the new run. Token
+  // usage is scoped to this run's selected tables.
   useEffect(() => {
+    beginRunUsage(
+      buildRunUsageKey(
+        payload.source_schema,
+        payload.source_table,
+        payload.target_schema,
+        payload.target_table,
+        result.run_timestamp,
+      ),
+    );
     setLayer("");
     setTableLevel(IDLE());
     setColumnLevel(IDLE());
@@ -71,7 +81,13 @@ export function ReportView({ result, payload, openaiModel, aiConfigured }: Repor
     setColumnTimings(undefined);
     setAi({ status: "idle" });
     generatedForRef.current = null;
-  }, [result.run_timestamp]);
+  }, [
+    result.run_timestamp,
+    payload.source_schema,
+    payload.source_table,
+    payload.target_schema,
+    payload.target_table,
+  ]);
 
   const ensureTableLevel = (): Promise<TableLevelValidation> => {
     if (tableLevel.data) return Promise.resolve(tableLevel.data);
@@ -248,11 +264,13 @@ export function ReportView({ result, payload, openaiModel, aiConfigured }: Repor
         </Accordion>
       )}
 
-      <Accordion title="Session Usage" subtitle="Time and LLM tokens/cost, per layer">
+      <Accordion title="Run Usage" subtitle="Tokens and cost for this run's selected tables">
         <SessionUsagePanel
           schemaTimings={result.timings}
           tableTimings={tableTimings}
           columnTimings={columnTimings}
+          sourceTable={`${result.source.schema}.${result.source.table}`}
+          targetTable={`${result.target.schema}.${result.target.table}`}
         />
       </Accordion>
 

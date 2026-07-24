@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, fetchDefaults, runValidation } from "./api";
 import { ReportView } from "./components/ReportView";
 import { DATA_SOURCE_OPTIONS, SystemConfigPanel } from "./components/SystemConfigPanel";
 import { ValidationForm } from "./components/ValidationForm";
+import { beginRunUsage, buildRunUsageKey, resetRunUsage } from "./lib/sessionUsage";
 import type { FormDefaults, ValidatePayload, ValidationResult } from "./types";
 import "./App.css";
 
@@ -37,6 +38,7 @@ export default function App() {
   // the backend, which only ever validates SAP HANA <-> SAP HANA.
   const [sourceSystem, setSourceSystem] = useState("hana");
   const [targetSystem, setTargetSystem] = useState("hana");
+  const tablesKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -75,10 +77,32 @@ export default function App() {
     };
   }, []);
 
+  // Changing selected tables starts a fresh token tally for the next run.
+  useEffect(() => {
+    const key = buildRunUsageKey(
+      form.source_schema,
+      form.source_table,
+      form.target_schema,
+      form.target_table,
+    );
+    if (tablesKeyRef.current === null) {
+      tablesKeyRef.current = key;
+      return;
+    }
+    if (tablesKeyRef.current === key) return;
+    tablesKeyRef.current = key;
+    resetRunUsage();
+    setResult(null);
+    setSubmittedPayload(null);
+    setError(null);
+  }, [form.source_schema, form.source_table, form.target_schema, form.target_table]);
+
   const onSubmit = async () => {
     setLoading(true);
     setError(null);
     setResult(null);
+    // New run for the selected tables — wipe prior run's token/cost totals.
+    resetRunUsage();
     try {
       const payload: ValidatePayload = {
         ...form,
@@ -92,6 +116,15 @@ export default function App() {
         openai_model: form.openai_model.trim(),
       };
       const data = await runValidation(payload);
+      beginRunUsage(
+        buildRunUsageKey(
+          payload.source_schema,
+          payload.source_table,
+          payload.target_schema,
+          payload.target_table,
+          data.run_timestamp,
+        ),
+      );
       setResult(data);
       setSubmittedPayload(payload);
     } catch (err) {

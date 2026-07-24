@@ -2,10 +2,9 @@ import { useSyncExternalStore } from "react";
 import type { TokenUsage } from "../types";
 
 /**
- * Cumulative LLM usage for the current browser session (page load to page
- * close) — every AI Summary generation and every per-row layer-actions call
- * feeds into this, not just the most recent one. Module-level so any
- * component can record/read it without threading props through the tree.
+ * LLM usage for the current validation run (selected source/target tables).
+ * Resets when a new run starts or the page is refreshed — not cumulative
+ * across multiple runs in the same browser tab.
  */
 export type UsageCategory = "schema" | "table" | "column" | "ai_summary";
 
@@ -33,14 +32,59 @@ function emptyCategory(): CategoryUsage {
   };
 }
 
-let usage: SessionUsage = {
-  schema: emptyCategory(),
-  table: emptyCategory(),
-  column: emptyCategory(),
-  ai_summary: emptyCategory(),
-};
+function emptyUsage(): SessionUsage {
+  return {
+    schema: emptyCategory(),
+    table: emptyCategory(),
+    column: emptyCategory(),
+    ai_summary: emptyCategory(),
+  };
+}
+
+let usage: SessionUsage = emptyUsage();
+/** Identity of the run currently being tallied — tables + run timestamp. */
+let activeRunKey: string | null = null;
 
 const listeners = new Set<() => void>();
+
+function notify(): void {
+  listeners.forEach((l) => l());
+}
+
+/** Build a stable key for the selected tables + validation run. */
+export function buildRunUsageKey(
+  sourceSchema: string,
+  sourceTable: string,
+  targetSchema: string,
+  targetTable: string,
+  runTimestamp?: string | null,
+): string {
+  return [
+    sourceSchema.trim(),
+    sourceTable.trim(),
+    targetSchema.trim(),
+    targetTable.trim(),
+    runTimestamp ?? "",
+  ].join("|");
+}
+
+/**
+ * Start (or re-start) the usage tally for a validation run. Clears prior
+ * totals whenever the selected tables or run identity change.
+ */
+export function beginRunUsage(runKey: string): void {
+  if (activeRunKey === runKey) return;
+  activeRunKey = runKey;
+  usage = emptyUsage();
+  notify();
+}
+
+/** Clear usage (e.g. form tables changed before the next run completes). */
+export function resetRunUsage(): void {
+  activeRunKey = null;
+  usage = emptyUsage();
+  notify();
+}
 
 export function recordLlmUsage(
   category: UsageCategory,
@@ -61,7 +105,7 @@ export function recordLlmUsage(
       elapsed_seconds: prev.elapsed_seconds + elapsedSeconds,
     },
   };
-  listeners.forEach((l) => l());
+  notify();
 }
 
 function getSnapshot(): SessionUsage {
