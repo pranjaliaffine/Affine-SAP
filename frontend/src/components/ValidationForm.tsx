@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fetchColumnSuggestions, fetchSchemas, fetchTables } from "../api";
 import type { FormDefaults, ValidatePayload } from "../types";
 import { useFetch } from "../lib/useFetch";
@@ -94,6 +94,9 @@ function SelectField({
   );
 }
 
+/** Closed-by-default checklist dropdown — looks like a single-line SelectField
+ * (same height/border as Schema/Table) instead of an always-expanded native
+ * multi-select listbox, while still allowing 0..N selections. */
 function MultiSelectField({
   label,
   values,
@@ -113,31 +116,60 @@ function MultiSelectField({
   emptyLabel: string;
   hint?: string;
 }) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
   const opts = Array.from(new Set([...options, ...values]));
+
+  useEffect(() => {
+    if (!open) return;
+    const onClickOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onClickOutside);
+    return () => document.removeEventListener("mousedown", onClickOutside);
+  }, [open]);
+
+  const toggle = (opt: string) => {
+    onChange(values.includes(opt) ? values.filter((v) => v !== opt) : [...values, opt]);
+  };
+
+  const summary = values.length
+    ? values.join(", ")
+    : loading
+      ? "Loading…"
+      : opts.length === 0
+        ? emptyLabel
+        : "None selected";
+
   return (
     <label className="field">
       <span className="field-label">{label}</span>
-      <select
-        multiple
-        className="select-input select-multi"
-        disabled={disabled || loading}
-        value={values}
-        onChange={(e) => {
-          const selected = Array.from(e.target.selectedOptions).map((o) => o.value);
-          onChange(selected);
-        }}
-      >
-        {opts.length === 0 ? (
-          <option disabled value="">
-            {loading ? "Loading…" : emptyLabel}
-          </option>
+      <div className="check-dropdown" ref={containerRef}>
+        <button
+          type="button"
+          className="select-input check-dropdown-trigger"
+          disabled={disabled || loading || opts.length === 0}
+          onClick={() => setOpen((o) => !o)}
+        >
+          <span className="check-dropdown-summary">{summary}</span>
+        </button>
+        {open ? (
+          <div className="check-dropdown-panel">
+            {opts.map((opt) => (
+              <label key={opt} className="check-dropdown-option">
+                <input
+                  type="checkbox"
+                  checked={values.includes(opt)}
+                  onChange={() => toggle(opt)}
+                />
+                <span>{opt}</span>
+              </label>
+            ))}
+          </div>
         ) : null}
-        {opts.map((opt) => (
-          <option key={opt} value={opt}>
-            {opt}
-          </option>
-        ))}
-      </select>
+      </div>
       {hint ? <span className="hint">{hint}</span> : null}
     </label>
   );
