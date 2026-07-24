@@ -62,6 +62,7 @@ function SelectField({
   disabled,
   loading,
   emptyLabel,
+  hint,
 }: {
   label: string;
   value: string;
@@ -71,6 +72,7 @@ function SelectField({
   disabled?: boolean;
   loading?: boolean;
   emptyLabel: string;
+  hint?: string;
 }) {
   const opts = ensureOption(options, value);
   return (
@@ -90,6 +92,7 @@ function SelectField({
           </option>
         ))}
       </select>
+      {hint ? <span className="hint">{hint}</span> : null}
     </label>
   );
 }
@@ -325,15 +328,11 @@ export function ValidationForm({
     const keyEligibleColumns = new Set(keyOptions);
     const dateColumns = new Set(columnSuggestions.data.source_date_columns);
 
-    const currentKeys = value.key_columns
-      .split(",")
-      .map((c) => c.trim())
-      .filter(Boolean);
-    const keysStillValid =
-      currentKeys.length > 0 && currentKeys.every((c) => keyEligibleColumns.has(c));
-    const nextKeys = keysStillValid
-      ? value.key_columns
-      : columnSuggestions.data.suggested_key_columns.join(", ");
+    const currentKey = value.key_columns.split(",")[0]?.trim() ?? "";
+    const keyStillValid = Boolean(currentKey) && keyEligibleColumns.has(currentKey);
+    const nextKeys = keyStillValid
+      ? currentKey
+      : columnSuggestions.data.suggested_key_columns[0] ?? "";
 
     const currentDates = value.date_column
       .split(",")
@@ -426,12 +425,9 @@ export function ValidationForm({
         <summary>Validation options</summary>
         <div className="advanced-body">
           <div className="grid-2">
-            <MultiSelectField
-              label="Primary / business key columns"
-              values={value.key_columns
-                .split(",")
-                .map((c) => c.trim())
-                .filter(Boolean)}
+            <SelectField
+              label="Primary / business key column"
+              value={value.key_columns.split(",")[0]?.trim() ?? ""}
               options={
                 (columnSuggestions.data
                   ? columnSuggestions.data.key_eligible_columns.length
@@ -440,7 +436,7 @@ export function ValidationForm({
                   : null) ??
                 (value.key_columns ? value.key_columns.split(",").map((c) => c.trim()) : [])
               }
-              onChange={(vals) => set("key_columns", vals.join(", "))}
+              onChange={(v) => set("key_columns", v)}
               disabled={!value.source_table || !value.target_table}
               loading={columnSuggestions.loading}
               emptyLabel={
@@ -451,7 +447,7 @@ export function ValidationForm({
               hint={
                 columnSuggestions.data && !columnSuggestions.data.key_eligible_columns.length
                   ? "No column is declared NOT NULL on both tables — showing all key-eligible columns instead."
-                  : "Columns common to both tables that are NOT NULL and can be a primary key; primary keys are pre-selected."
+                  : "Column common to both tables that is NOT NULL and can be a primary key; primary key is pre-selected."
               }
             />
             <MultiSelectField
