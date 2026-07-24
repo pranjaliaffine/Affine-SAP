@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, fetchDefaults, runValidation } from "./api";
 import { ReportView } from "./components/ReportView";
-import { SystemConfigPanel } from "./components/SystemConfigPanel";
+import { DATA_SOURCE_OPTIONS, SystemConfigPanel } from "./components/SystemConfigPanel";
 import { ValidationForm } from "./components/ValidationForm";
 import type { FormDefaults, ValidatePayload, ValidationResult } from "./types";
 import "./App.css";
@@ -105,13 +105,17 @@ export default function App() {
     }
   };
 
+  const sourceLabel = DATA_SOURCE_OPTIONS.find((o) => o.id === sourceSystem)?.label ?? "Source";
+  const targetLabel = DATA_SOURCE_OPTIONS.find((o) => o.id === targetSystem)?.label ?? "Target";
+  const title =
+    sourceSystem === targetSystem ? `${sourceLabel} Table Validation` : `${sourceLabel} ↔ ${targetLabel} Table Validation`;
+
   return (
     <div className="app">
       <header className="app-header">
-        <span className="app-header-mark">TV</span>
         <div className="app-header-text">
-          <h1>SAP HANA Table Validation</h1>
-          <p>Compare schema and table-level metrics between two HANA tables.</p>
+          <h1>{title}</h1>
+          <p>Compare schema and table-level metrics between two tables.</p>
         </div>
       </header>
 
