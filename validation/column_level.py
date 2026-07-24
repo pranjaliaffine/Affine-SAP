@@ -56,6 +56,9 @@ def _numeric_agg_select(col: str) -> Tuple[str, ...]:
 def _derive_numeric_columns(
     raw_columns: Dict[str, Dict[str, Any]], row_count: Any
 ) -> Dict[str, Any]:
+    """Add null_count = row_count - non_null_count to each numeric column's
+    raw SQL-computed fields (null_count isn't itself a SQL-computed field —
+    see _SQL_COLUMN_METRIC_FIELDS)."""
     columns: Dict[str, Any] = {}
     for col, col_values_raw in raw_columns.items():
         col_values = dict(col_values_raw)
@@ -157,6 +160,10 @@ def _collect_typed_aggregates(
 def _derive_string_columns(
     raw_columns: Dict[str, Dict[str, Any]], row_count: Any
 ) -> Dict[str, Any]:
+    """Turn raw string SQL fields into final metrics: null_count from
+    row_count/non_null_count, and uppercase_pct/lowercase_pct from the raw
+    upper_count/lower_count (computed in Python, not SQL, to avoid a
+    division-by-zero when a column has zero non-null values)."""
     columns: Dict[str, Any] = {}
     for col, vals in raw_columns.items():
         non_null = vals.get("non_null_count")
@@ -187,6 +194,8 @@ def _derive_string_columns(
 
 
 def _derive_date_columns(raw_columns: Dict[str, Dict[str, Any]], row_count: Any) -> Dict[str, Any]:
+    """Add null_count = row_count - non_null_count to each date column's raw
+    SQL-computed fields."""
     columns: Dict[str, Any] = {}
     for col, vals in raw_columns.items():
         non_null = vals.get("non_null_count")
@@ -208,6 +217,9 @@ def _derive_date_columns(raw_columns: Dict[str, Dict[str, Any]], row_count: Any)
 
 
 def _derive_boolean_columns(raw_columns: Dict[str, Dict[str, Any]], row_count: Any) -> Dict[str, Any]:
+    """Derive null_count = row_count - true_count - false_count for each
+    boolean column (booleans have no non_null_count field to subtract from,
+    unlike the other three types)."""
     columns: Dict[str, Any] = {}
     for col, vals in raw_columns.items():
         true_count = vals.get("true_count")

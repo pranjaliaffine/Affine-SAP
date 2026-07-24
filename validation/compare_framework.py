@@ -125,6 +125,11 @@ def build_type_report_rows(
 
 
 def _compare_numeric(source: Any, target: Any, name: str) -> Dict[str, Any]:
+    """Compare one whole-table integer metric (row_count, duplicate_count, ...).
+
+    Casts through ``int`` — safe here since these are always counts, unlike
+    :func:`_compare_type_metric`'s fractional column aggregates.
+    """
     if source is None and target is None:
         return _none_result(name)
     try:

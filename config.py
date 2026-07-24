@@ -49,8 +49,8 @@ Reporting:
 
 Table-level validation (direct SQL on business tables):
     VALIDATION_KEY_COLUMNS      Comma-separated business/PK columns. If unset,
-                                defaults to BOOKING_RECORD_LOCATOR for the
-                                standard BOOKING_DATA vs BOOKING_ANALYTICS pair.
+                                falls back to the table's actual primary key
+                                (resolved per-table at validation time).
     VALIDATION_DATE_COLUMN      Min/max date column (default: BOOKING_DATE_UTC).
     VALIDATION_LOAD_TIMESTAMP_COLUMN
                                 MAX load/audit timestamp column (inferred if unset).
@@ -186,8 +186,7 @@ class OpenAIConfig:
     model: str = "gpt-5"
 
 
-# Business key for BOOKING_DATA vs BOOKING_ANALYTICS reconciliation (override in .env).
-DEFAULT_VALIDATION_KEY_COLUMNS = "BOOKING_RECORD_LOCATOR"
+# CLI-mode default date column (override via VALIDATION_DATE_COLUMN in .env).
 DEFAULT_VALIDATION_DATE_COLUMN = "BOOKING_DATE_UTC"
 
 

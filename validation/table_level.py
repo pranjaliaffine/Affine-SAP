@@ -196,6 +196,13 @@ def _table_checksum(
     metadata: TableMetadata,
     key_columns: Sequence[str],
 ) -> Optional[str]:
+    """Row-order-independent SHA-256 fingerprint of the whole table's content.
+
+    Each row is hashed individually, then those hashes are concatenated in a
+    deterministic key order (or column[0] order, if no key) and hashed again
+    — so two tables with identical rows in a different physical order still
+    match.
+    """
     columns = _columns_by_position(metadata)
     if not columns:
         return None
@@ -233,6 +240,8 @@ def _table_checksum(
 def _not_exists_count(
     from_qualified: str, to_qualified: str, key_columns: Sequence[str]
 ) -> str:
+    """Build a scalar-subquery SQL fragment counting `from_qualified` rows
+    whose key has no match in `to_qualified` (an anti-join count)."""
     alias_a, alias_b = "a", "b"
     join = " AND ".join(
         f"{alias_a}.{_quote_ident(c)} = {alias_b}.{_quote_ident(c)}"

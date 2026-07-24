@@ -26,3 +26,7 @@ Thumbs.db
 # Tooling artifacts
 .playwright-mcp/
 __pycache__/
+
+# Generated pdoc HTML docs — regenerate with:
+#   python3 -m pdoc --output-dir docs api validation config hana_connection llm_summary main metadata metadata_cache schema_compare timing validation_runner
+docs/

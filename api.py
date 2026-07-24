@@ -77,6 +77,8 @@ logger = logging.getLogger("api")
 
 
 def _catalog_error(exc: Exception) -> HTTPException:
+    """Map a caught exception to an HTTPException with a stable ``code`` the
+    frontend can branch on, instead of a generic 500 for every failure mode."""
     if isinstance(exc, ConfigError):
         return HTTPException(
             status_code=400, detail={"code": "config", "message": str(exc)}
