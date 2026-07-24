@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, fetchDefaults, runValidation } from "./api";
 import { ReportView } from "./components/ReportView";
+import { SystemConfigPanel } from "./components/SystemConfigPanel";
 import { ValidationForm } from "./components/ValidationForm";
 import type { FormDefaults, ValidatePayload, ValidationResult } from "./types";
 import "./App.css";
@@ -31,6 +32,10 @@ export default function App() {
   // The exact payload used for the current result — layer 2/3 lazy fetches
   // reuse this, not the live form state (which may change before the next run).
   const [submittedPayload, setSubmittedPayload] = useState<ValidatePayload | null>(null);
+  // Frontend-only preview of a multi-source connector picker — never sent to
+  // the backend, which only ever validates SAP HANA <-> SAP HANA.
+  const [sourceSystem, setSourceSystem] = useState("hana");
+  const [targetSystem, setTargetSystem] = useState("hana");
 
   useEffect(() => {
     let cancelled = false;
@@ -103,9 +108,19 @@ export default function App() {
   return (
     <div className="app">
       <header className="app-header">
-        <h1>SAP HANA Table Validation</h1>
-        <p>Compare schema and table-level metrics between two HANA tables.</p>
+        <span className="app-header-mark">TV</span>
+        <div className="app-header-text">
+          <h1>SAP HANA Table Validation</h1>
+          <p>Compare schema and table-level metrics between two HANA tables.</p>
+        </div>
       </header>
+
+      <SystemConfigPanel
+        sourceSystem={sourceSystem}
+        targetSystem={targetSystem}
+        onSourceSystem={setSourceSystem}
+        onTargetSystem={setTargetSystem}
+      />
 
       {bootError ? (
         <div className="banner banner-error" role="alert">
