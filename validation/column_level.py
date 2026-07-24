@@ -374,6 +374,12 @@ def build_column_level_report(
     src_q = _qualified_name(source.schema, source.table)
     tgt_q = _qualified_name(target.schema, target.table)
 
+    # NOTE: running these two concurrently (separate connection, thread pool)
+    # was tried and measured slower, not faster -- the HANA instance appears
+    # to serialize/contend on the underlying compute for two simultaneous
+    # regex-heavy full-table scans, so each query individually took longer
+    # and total wall time was flat-to-worse. Reverted; see column_aggregates
+    # step timings if you want to re-check on a less contended instance.
     with timed(timings, "column_aggregates_source"):
         source_all = collect_all_column_aggregates(connection, src_q, source_metadata)
     with timed(timings, "column_aggregates_target"):
