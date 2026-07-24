@@ -1,3 +1,5 @@
+import { SearchableSelectField } from "./SearchableSelectField";
+
 /** Frontend-only mock of a multi-source connection picker (SAP HANA, SAP BW,
  * Oracle, local file, ...). Selecting a non-HANA source is purely cosmetic —
  * the backend only ever validates SAP HANA <-> SAP HANA, so the actual
@@ -35,26 +37,22 @@ function SourceSelect({
 }) {
   const selected = DATA_SOURCE_OPTIONS.find((o) => o.id === value);
   return (
-    <label className="field">
-      <span className="field-label">{label}</span>
-      <select
-        className="select-input"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        {DATA_SOURCE_OPTIONS.map((opt) => (
-          <option key={opt.id} value={opt.id}>
-            {opt.label}
-            {opt.live ? "" : " (preview)"}
-          </option>
-        ))}
-      </select>
-      {selected && !selected.live ? (
-        <span className="hint">
-          Preview only — live comparisons currently run on SAP HANA ↔ SAP HANA.
-        </span>
-      ) : null}
-    </label>
+    <SearchableSelectField
+      label={label}
+      value={value}
+      options={DATA_SOURCE_OPTIONS.map((opt) => opt.id)}
+      onChange={onChange}
+      emptyLabel="Select a system"
+      formatOption={(id) => {
+        const opt = DATA_SOURCE_OPTIONS.find((o) => o.id === id);
+        return opt ? `${opt.label}${opt.live ? "" : " (preview)"}` : id;
+      }}
+      hint={
+        selected && !selected.live
+          ? "Preview only — live comparisons currently run on SAP HANA ↔ SAP HANA."
+          : undefined
+      }
+    />
   );
 }
 

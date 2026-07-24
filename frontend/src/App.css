@@ -322,6 +322,11 @@ input:disabled,
   background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
 
+.check-dropdown-option-selected {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  font-weight: 600;
+}
+
 .check-dropdown-option input {
   width: 13px;
   height: 13px;

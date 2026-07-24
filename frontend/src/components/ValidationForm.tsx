@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { fetchColumnSuggestions, fetchSchemas, fetchTables } from "../api";
 import type { FormDefaults, ValidatePayload } from "../types";
 import { useFetch } from "../lib/useFetch";
+import { SearchableSelectField } from "./SearchableSelectField";
 
 interface ValidationFormProps {
   value: ValidatePayload;
@@ -9,12 +10,6 @@ interface ValidationFormProps {
   loading: boolean;
   onChange: (next: ValidatePayload) => void;
   onSubmit: () => void;
-}
-
-function ensureOption(options: string[], current: string): string[] {
-  const v = current.trim();
-  if (!v || options.includes(v)) return options;
-  return [v, ...options];
 }
 
 function Field({
@@ -49,50 +44,6 @@ function Field({
         autoComplete="off"
         onChange={(e) => onChange(e.target.value)}
       />
-    </label>
-  );
-}
-
-function SelectField({
-  label,
-  value,
-  options,
-  onChange,
-  required,
-  disabled,
-  loading,
-  emptyLabel,
-  hint,
-}: {
-  label: string;
-  value: string;
-  options: string[];
-  onChange: (v: string) => void;
-  required?: boolean;
-  disabled?: boolean;
-  loading?: boolean;
-  emptyLabel: string;
-  hint?: string;
-}) {
-  const opts = ensureOption(options, value);
-  return (
-    <label className="field">
-      <span className="field-label">{label}</span>
-      <select
-        className="select-input"
-        required={required}
-        value={value}
-        disabled={disabled || loading}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        <option value="">{loading ? "Loading…" : emptyLabel}</option>
-        {opts.map((opt) => (
-          <option key={opt} value={opt}>
-            {opt}
-          </option>
-        ))}
-      </select>
-      {hint ? <span className="hint">{hint}</span> : null}
     </label>
   );
 }
@@ -202,21 +153,19 @@ function SideCard({
   return (
     <div className="side-card">
       <h2 className="side-card-title">{title}</h2>
-      <SelectField
+      <SearchableSelectField
         label="Schema"
         value={schema}
         options={schemas}
         onChange={onSchema}
-        required
         loading={schemasLoading}
         emptyLabel="Select schema"
       />
-      <SelectField
+      <SearchableSelectField
         label="Table"
         value={table}
         options={tables}
         onChange={onTable}
-        required
         disabled={!schema}
         loading={tablesLoading}
         emptyLabel={schema ? "Select table" : "Select schema first"}
@@ -371,6 +320,12 @@ export function ValidationForm({
   const catalogHint =
     schemasError || sourceTables.error || targetTables.error || columnSuggestions.error || null;
 
+  // Schema/Table are now custom dropdowns (not native <select required>), so
+  // "required" is enforced here instead of via HTML5 form validation.
+  const canSubmit = Boolean(
+    value.source_schema && value.source_table && value.target_schema && value.target_table,
+  );
+
   return (
     <form
       className="form-panel"
@@ -425,7 +380,7 @@ export function ValidationForm({
         <summary>Validation options</summary>
         <div className="advanced-body">
           <div className="grid-2">
-            <SelectField
+            <SearchableSelectField
               label="Primary / business key column"
               value={value.key_columns.split(",")[0]?.trim() ?? ""}
               options={
@@ -515,7 +470,7 @@ export function ValidationForm({
       </details>
 
       <div className="form-actions">
-        <button type="submit" className="btn-primary" disabled={loading}>
+        <button type="submit" className="btn-primary" disabled={loading || !canSubmit}>
           <PlayIcon />
           {loading ? "Running validation…" : "Run Validation"}
         </button>
