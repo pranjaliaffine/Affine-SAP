@@ -148,9 +148,19 @@ export default function App() {
   return (
     <div className="app">
       <header className="app-header">
+        <img
+          className="app-logo"
+          src="/affine-logo.png"
+          alt="Affine"
+          width={140}
+          height={36}
+        />
         <div className="app-header-text">
-          <h1>{title}</h1>
-          <p>Compare schema and table-level metrics between two tables.</p>
+          <h1 className="app-brand">Data Migration Validation Platform</h1>
+          <h2 className="app-context">{title}</h2>
+          <p className="app-tagline">
+            Compare schema and table-level metrics across databases.
+          </p>
         </div>
       </header>
 
