@@ -19,7 +19,6 @@ interface ColumnGroup {
   totalMetrics: number;
   passedMetrics: number;
   failCount: number;
-  matchPct: number;
   note?: string | null;
 }
 
@@ -39,9 +38,6 @@ function groupByColumn(rows: ColumnMetricRow[]): ColumnGroup[] {
     const totalMetrics = columnRows.length;
     const failCount = columnRows.filter((r) => r.match === false).length;
     const passedMetrics = totalMetrics - failCount;
-    const matchPct = note || !columnRows.length
-      ? 0
-      : Math.round((passedMetrics / totalMetrics) * 100);
     return {
       column,
       columnType: columnRows.find((r) => r.column_type)?.column_type,
@@ -49,23 +45,102 @@ function groupByColumn(rows: ColumnMetricRow[]): ColumnGroup[] {
       totalMetrics,
       passedMetrics,
       failCount,
-      matchPct,
       note,
     };
   });
 }
 
-/** pass (>=90%) / warn (50-89%) / fail (<50%) — same thresholds StatusChip uses elsewhere. */
-function matchTier(pct: number): "pass" | "warn" | "fail" {
-  if (pct >= 90) return "pass";
-  if (pct >= 50) return "warn";
-  return "fail";
+function columnPasses(group: ColumnGroup): boolean {
+  return !group.note && group.failCount === 0;
 }
 
 function humanizeMetric(metric: string | null | undefined, metricKey: string | null | undefined): string {
   const raw = metric?.trim() || metricKey?.trim() || "Unknown metric";
-  if (raw !== "Unknown metric") return raw;
   return raw;
+}
+
+function MetricInfoButton({
+  items,
+}: {
+  items: Array<{ key: string; metric: string; purpose: string | null; type: string | undefined }>;
+}) {
+  return (
+    <div className="metric-info">
+      <button
+        type="button"
+        className="metric-info-btn"
+        aria-label={`${items.length} metrics calculated — hover to view`}
+      >
+        i
+      </button>
+      <div className="metric-info-popover" role="tooltip">
+        <p className="metric-info-popover-title">Metrics calculated ({items.length})</p>
+        <ul className="metric-info-popover-list">
+          {items.map((item) => (
+            <li key={item.key} className="metric-info-popover-item">
+              <span className="metric-info-popover-name">
+                {item.metric}
+                {item.type ? <span className="type-tag">{item.type}</span> : null}
+              </span>
+              {item.purpose ? <span className="metric-info-popover-purpose">{item.purpose}</span> : null}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function PassedMetricsPreview({ group }: { group: ColumnGroup }) {
+  const passedItems = group.rows
+    .filter((row) => row.match === true)
+    .map((row) => ({
+      key: `${group.column}-${row.metric_key ?? row.metric}`,
+      metric: humanizeMetric(row.metric, row.metric_key),
+    }));
+
+  return (
+    <div
+      className="metric-preview"
+      onClick={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+    >
+      <span className="metric-preview-summary">
+        {group.passedMetrics} of {group.totalMetrics} metrics passed
+      </span>
+      {passedItems.length > 0 ? (
+        <>
+          <button
+            type="button"
+            className="metric-preview-btn"
+            aria-label={`View ${passedItems.length} passed metrics for ${group.column}`}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path
+                d="M1.5 12s3.9-6.5 10.5-6.5S22.5 12 22.5 12s-3.9 6.5-10.5 6.5S1.5 12 1.5 12Z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+            </svg>
+          </button>
+          <div className="metric-preview-popover" role="tooltip">
+            <p className="metric-preview-title">Passed metrics ({passedItems.length})</p>
+            <ul className="metric-preview-list">
+              {passedItems.map((item) => (
+                <li key={item.key} className="metric-preview-item">
+                  <span className="metric-preview-name">{item.metric}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
 }
 
 export function ColumnLayer({ data, aiEnabled, openaiModel }: ColumnLayerProps) {
@@ -104,15 +179,14 @@ export function ColumnLayer({ data, aiEnabled, openaiModel }: ColumnLayerProps) 
   }
 
   const comparableGroups = groups.filter((g) => !g.note);
-  const comparableRows = rows.filter((r) => r.match !== null);
-  const matchedRowCount = comparableRows.filter((r) => r.match === true).length;
-  const overallMatchPct =
-    comparableRows.length > 0
-      ? Math.round((matchedRowCount / comparableRows.length) * 100)
-      : 0;
-
-  const fullyMatchingColumns = comparableGroups.filter((g) => g.failCount === 0).length;
+  const passColumns = comparableGroups
+    .filter(columnPasses)
+    .sort((a, b) => a.column.localeCompare(b.column));
+  const failColumns = comparableGroups
+    .filter((g) => !columnPasses(g))
+    .sort((a, b) => b.failCount - a.failCount || a.column.localeCompare(b.column));
   const oneSidedColumns = groups.length - comparableGroups.length;
+
   const metricCatalog = useMemo(() => {
     const seen = new Set<string>();
     const items: Array<{ key: string; metric: string; purpose: string | null; type: string | undefined }> = [];
@@ -131,65 +205,32 @@ export function ColumnLayer({ data, aiEnabled, openaiModel }: ColumnLayerProps) 
     return items.sort((a, b) => a.metric.localeCompare(b.metric));
   }, [rows]);
 
-  // Worst-matching columns first, so problem columns are visible without scrolling.
-  const sortedByMatch = [...comparableGroups].sort((a, b) => a.matchPct - b.matchPct);
-  const buckets: { key: "fail" | "warn" | "pass"; label: string; columns: ColumnGroup[] }[] = [
-    { key: "fail", label: "Critical match (<50%)", columns: [] },
-    { key: "warn", label: "Warning match (50-89%)", columns: [] },
-    { key: "pass", label: "Good match (≥90%)", columns: [] },
+  const buckets: { key: "pass" | "fail"; label: string; columns: ColumnGroup[]; defaultOpen?: boolean }[] = [
+    { key: "fail", label: "Fail", columns: failColumns, defaultOpen: failColumns.length > 0 },
+    { key: "pass", label: "Pass", columns: passColumns },
   ];
-  for (const g of sortedByMatch) {
-    buckets.find((b) => b.key === matchTier(g.matchPct))!.columns.push(g);
-  }
 
   return (
     <div className="layer">
-      <div className="layer-toolbar">
-        <div className="layer-toolbar-summary">
-          <p className="layer-status">
-            Metrics passed:{" "}
-            <StatusChip
-              status={matchTier(overallMatchPct)}
-              label={`${matchedRowCount}/${comparableRows.length}`}
-            />
-          </p>
-          <span className="metric-catalog-helper">
-            Expand to see every metric used in this validation.
-          </span>
-        </div>
-        <details className="metric-catalog">
-          <summary>
-            <span>View metrics calculated</span>
-            <span className="metric-catalog-count">{metricCatalog.length}</span>
-          </summary>
-          <div className="metric-catalog-body">
-            <ul className="metric-catalog-list">
-              {metricCatalog.map((item) => (
-                <li key={item.key} className="metric-catalog-item">
-                  <div className="metric-catalog-name-row">
-                    <strong>{item.metric}</strong>
-                    {item.type ? <span className="type-tag">{item.type}</span> : null}
-                  </div>
-                  {item.purpose ? <span className="metric-catalog-purpose">{item.purpose}</span> : null}
-                </li>
-              ))}
-            </ul>
-          </div>
-        </details>
+      <div className="layer-toolbar column-layer-toolbar">
+        <p className="layer-status">Metrics passed</p>
+        <MetricInfoButton items={metricCatalog} />
       </div>
+
       <div className="stat-row">
-        <div className="stat-tile">
+        <div className="stat-tile stat-tile-pass">
           <span className="stat-tile-value">
-            {fullyMatchingColumns}/{comparableGroups.length}
+            {passColumns.length}
+            <span className="stat-tile-value-of"> / {comparableGroups.length}</span>
           </span>
-          <span className="stat-tile-label">
-            columns with all metrics passing
-          </span>
+          <span className="stat-tile-label">columns with all metrics passing</span>
         </div>
         {oneSidedColumns > 0 ? (
-          <div className="stat-tile">
+          <div className="stat-tile stat-tile-neutral">
             <span className="stat-tile-value">{oneSidedColumns}</span>
-            <span className="stat-tile-label">column{oneSidedColumns === 1 ? "" : "s"} present on only one side</span>
+            <span className="stat-tile-label">
+              column{oneSidedColumns === 1 ? "" : "s"} present on only one side
+            </span>
           </div>
         ) : null}
       </div>
@@ -198,10 +239,16 @@ export function ColumnLayer({ data, aiEnabled, openaiModel }: ColumnLayerProps) 
         {buckets
           .filter((b) => b.columns.length > 0)
           .map((b) => (
-            <details key={b.key} className={`match-bucket match-bucket-${b.key}`}>
+            <details
+              key={b.key}
+              className={`match-bucket match-bucket-${b.key}`}
+              open={b.defaultOpen}
+            >
               <summary className="match-bucket-summary">
                 <span>{b.label}</span>
-                <span className="match-bucket-count">{b.columns.length} column{b.columns.length === 1 ? "" : "s"}</span>
+                <span className="match-bucket-count">
+                  {b.columns.length} column{b.columns.length === 1 ? "" : "s"}
+                </span>
               </summary>
               <ul className="match-bucket-list">
                 {b.columns.map((g) => (
@@ -210,13 +257,11 @@ export function ColumnLayer({ data, aiEnabled, openaiModel }: ColumnLayerProps) 
                     className={g.column === selected ? "match-bucket-item-selected" : undefined}
                     onClick={() => setSelected(g.column)}
                   >
-                    <span>
+                    <span className="match-bucket-col">
                       <code>{g.column}</code>
                       {g.columnType ? <span className="type-tag">{g.columnType}</span> : null}
                     </span>
-                    <span className="match-bucket-pct">
-                      {g.passedMetrics}/{g.totalMetrics}
-                    </span>
+                    <PassedMetricsPreview group={g} />
                   </li>
                 ))}
               </ul>
@@ -234,9 +279,8 @@ export function ColumnLayer({ data, aiEnabled, openaiModel }: ColumnLayerProps) 
         formatOption={(col) => {
           const g = groups.find((group) => group.column === col);
           if (!g) return col;
-          return `${g.column}${g.columnType ? ` [${g.columnType}]` : ""}${
-            g.note ? "" : ` (${g.passedMetrics}/${g.totalMetrics} passed)`
-          }`;
+          if (g.note) return `${g.column} (one-sided)`;
+          return `${g.column}${g.columnType ? ` · ${g.columnType}` : ""} · ${g.passedMetrics}/${g.totalMetrics} metrics passed`;
         }}
       />
 
@@ -245,12 +289,15 @@ export function ColumnLayer({ data, aiEnabled, openaiModel }: ColumnLayerProps) 
           <p className="hint">{selectedGroup.note}</p>
         ) : (
           <div className="table-scroll">
-            <h4>
-              <code>{selectedGroup.column}</code>
-              {selectedGroup.columnType ? (
-                <span className="type-tag">{selectedGroup.columnType}</span>
-              ) : null}
-            </h4>
+            <div className="column-detail-header">
+              <h4>
+                <code>{selectedGroup.column}</code>
+                {selectedGroup.columnType ? (
+                  <span className="type-tag">{selectedGroup.columnType}</span>
+                ) : null}
+              </h4>
+              <PassedMetricsPreview group={selectedGroup} />
+            </div>
             <table>
               <thead>
                 <tr>
