@@ -209,7 +209,7 @@ function SwapIcon() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path
-        d="M7 8h11M18 8l-3-3M18 8l-3 3M17 16H6M6 16l3-3M6 16l3 3"
+        d="M5 12h14M15 8l4 4-4 4"
         stroke="currentColor"
         strokeWidth="1.8"
         strokeLinecap="round"
@@ -430,106 +430,97 @@ export function ValidationForm({
       <details className="advanced-panel" open>
         <summary>Validation options</summary>
         <div className="advanced-body">
-          <div className="grid-2">
-            <SearchableSelectField
-              label="Primary / business key column"
-              value={value.key_columns.split(",")[0]?.trim() ?? ""}
-              options={
-                (columnSuggestions.data
-                  ? columnSuggestions.data.key_eligible_columns.length
-                    ? columnSuggestions.data.key_eligible_columns
-                    : columnSuggestions.data.key_type_eligible_columns
-                  : null) ??
-                (value.key_columns ? value.key_columns.split(",").map((c) => c.trim()) : [])
-              }
-              onChange={(v) => set("key_columns", v)}
-              disabled={!value.source_table || !value.target_table}
-              loading={columnSuggestions.loading}
-              emptyLabel={
-                value.source_table && value.target_table
-                  ? "No key-eligible columns found"
-                  : "Select both tables first"
-              }
-              hint={
-                columnSuggestions.data && !columnSuggestions.data.key_eligible_columns.length
-                  ? "No column is declared NOT NULL on both tables — showing all key-eligible columns instead."
-                  : "Column common to both tables that is NOT NULL and can be a primary key; primary key is pre-selected."
-              }
-            />
-            <MultiSelectField
-              label="Date column"
-              values={value.date_column
-                .split(",")
-                .map((c) => c.trim())
-                .filter(Boolean)}
-              options={
-                columnSuggestions.data?.source_date_columns ??
-                (value.date_column ? value.date_column.split(",").map((c) => c.trim()) : [])
-              }
-              onChange={(vals) => set("date_column", vals.join(", "))}
-              disabled={!value.source_table || !value.target_table}
-              loading={columnSuggestions.loading}
-              emptyLabel={
-                value.source_table && value.target_table
-                  ? "No date-typed column found on source"
-                  : "Select both tables first"
-              }
-              hint="Date/timestamp-typed columns on the source table (target isn't checked — a missing column on target is reported per row)."
-            />
-            <Field
-              label="Load timestamp column"
-              value={value.load_timestamp_column}
-              onChange={(v) => set("load_timestamp_column", v)}
-              placeholder="(optional)"
-            />
-            <Field
-              label="Checksum max rows"
-              type="number"
-              min={1}
-              value={value.checksum_max_rows}
-              onChange={(v) => set("checksum_max_rows", Number(v) || 1)}
-              disabled={!value.enable_checksum}
-            />
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={value.enable_checksum}
-                onChange={(e) => set("enable_checksum", e.target.checked)}
+          <div className="grid-2 validation-options-grid">
+            <div className="validation-option span-2">
+              <SearchableSelectField
+                label="Primary / business key column"
+                value={value.key_columns.split(",")[0]?.trim() ?? ""}
+                options={
+                  (columnSuggestions.data
+                    ? columnSuggestions.data.key_eligible_columns.length
+                      ? columnSuggestions.data.key_eligible_columns
+                      : columnSuggestions.data.key_type_eligible_columns
+                    : null) ??
+                  (value.key_columns ? value.key_columns.split(",").map((c) => c.trim()) : [])
+                }
+                onChange={(v) => set("key_columns", v)}
+                disabled={!value.source_table || !value.target_table}
+                loading={columnSuggestions.loading}
+                emptyLabel={
+                  value.source_table && value.target_table
+                    ? "No key-eligible columns found"
+                    : "Select both tables first"
+                }
+                hint={
+                  columnSuggestions.data && !columnSuggestions.data.key_eligible_columns.length
+                    ? "No column is declared NOT NULL on both tables — showing all key-eligible columns instead."
+                    : "Column common to both tables that is NOT NULL and can be a primary key; primary key is pre-selected."
+                }
               />
-              Enable checksum
-            </label>
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={value.include_string_char_metrics}
-                onChange={(e) => set("include_string_char_metrics", e.target.checked)}
+            </div>
+            <div className="validation-option">
+              <MultiSelectField
+                label="Date column"
+                values={value.date_column
+                  .split(",")
+                  .map((c) => c.trim())
+                  .filter(Boolean)}
+                options={
+                  columnSuggestions.data?.source_date_columns ??
+                  (value.date_column ? value.date_column.split(",").map((c) => c.trim()) : [])
+                }
+                onChange={(vals) => set("date_column", vals.join(", "))}
+                disabled={!value.source_table || !value.target_table}
+                loading={columnSuggestions.loading}
+                emptyLabel={
+                  value.source_table && value.target_table
+                    ? "No date-typed column found on source"
+                    : "Select both tables first"
+                }
+                hint="Date/timestamp-typed columns on the source table (target isn't checked — a missing column on target is reported per row)."
               />
-              Include string character-class metrics (Layer 3, slower on large tables)
-            </label>
-            <Field
-              label="OpenAI model"
-              value={value.openai_model}
-              onChange={(v) => set("openai_model", v)}
-              placeholder="gpt-5"
-            />
+            </div>
+            <div className="validation-option">
+              <Field
+                label="OpenAI model"
+                value={value.openai_model}
+                onChange={(v) => set("openai_model", v)}
+                placeholder="gpt-5"
+              />
+            </div>
+            <div className="validation-toggle-card span-2">
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={value.include_string_char_metrics}
+                  onChange={(e) => set("include_string_char_metrics", e.target.checked)}
+                />
+                <span>
+                  Include string character-class metrics
+                  <small>Layer 3, slower on large tables</small>
+                </span>
+              </label>
+            </div>
           </div>
-          <p className="hint">
-            The AI summary is generated on demand when you expand the AI Summary section below the
-            results — it's not part of this run.
-          </p>
-          <p className="hint">
-            String character-class metrics (special/numeric/alpha-only, mixed, case) use row-by-row
-            regex and measured as the dominant cost of Layer 3 on wide/large tables — off by default;
-            other string metrics (null/blank/distinct/length/whitespace) are unaffected either way.
-          </p>
-          <p className="hint">
-            HANA credentials stay in <code>.env</code>
-            {defaultsMeta
-              ? ` — HANA ${defaultsMeta.hana_configured ? "configured" : "missing"}, OpenAI ${
-                  defaultsMeta.openai_configured ? "configured" : "missing"
-                }.`
-              : "."}
-          </p>
+          <div className="validation-options-notes">
+            <p className="hint">
+              The AI summary is generated on demand when you expand the AI Summary section below the
+              results — it's not part of this run.
+            </p>
+            <p className="hint">
+              String character-class metrics (special/numeric/alpha-only, mixed, case) use row-by-row
+              regex and measured as the dominant cost of Layer 3 on wide/large tables — off by default;
+              other string metrics (null/blank/distinct/length/whitespace) are unaffected either way.
+            </p>
+            <p className="hint">
+              HANA credentials stay in <code>.env</code>
+              {defaultsMeta
+                ? ` — HANA ${defaultsMeta.hana_configured ? "configured" : "missing"}, OpenAI ${
+                    defaultsMeta.openai_configured ? "configured" : "missing"
+                  }.`
+                : "."}
+            </p>
+          </div>
         </div>
       </details>
       ) : (
