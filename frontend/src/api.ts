@@ -6,6 +6,7 @@ import type {
   FormDefaults,
   LayerActionsResponse,
   SchemaComparison,
+  SchemaInventoryResult,
   TableLevelResponse,
   TableLevelValidation,
   ValidatePayload,
@@ -98,6 +99,17 @@ export async function runValidation(payload: ValidatePayload): Promise<Validatio
     source_table: payload.source_table,
     target_schema: payload.target_schema,
     target_table: payload.target_table,
+  });
+}
+
+/** Whole-schema inventory + matched-table schema health. */
+export async function runSchemaInventory(
+  sourceSchema: string,
+  targetSchema: string,
+): Promise<SchemaInventoryResult> {
+  return postJson("/api/validate/schemas", {
+    source_schema: sourceSchema.trim(),
+    target_schema: targetSchema.trim(),
   });
 }
 

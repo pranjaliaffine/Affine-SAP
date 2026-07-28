@@ -1,10 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError, fetchDefaults, runValidation } from "./api";
+import { ApiError, fetchDefaults, runSchemaInventory, runValidation } from "./api";
 import { ReportView } from "./components/ReportView";
+import { SchemaInventoryView } from "./components/SchemaInventoryView";
 import { DATA_SOURCE_OPTIONS, SystemConfigPanel } from "./components/SystemConfigPanel";
 import { ValidationForm } from "./components/ValidationForm";
 import { beginRunUsage, buildRunUsageKey, resetRunUsage } from "./lib/sessionUsage";
-import type { FormDefaults, ValidatePayload, ValidationResult } from "./types";
+import type {
+  FormDefaults,
+  SchemaInventoryResult,
+  ValidatePayload,
+  ValidationResult,
+} from "./types";
 import "./App.css";
 
 const EMPTY_FORM: ValidatePayload = {
@@ -31,6 +37,7 @@ export default function App() {
   const [bootError, setBootError] = useState<string | null>(null);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [result, setResult] = useState<ValidationResult | null>(null);
+  const [schemaResult, setSchemaResult] = useState<SchemaInventoryResult | null>(null);
   // The exact payload used for the current result — layer 2/3 lazy fetches
   // reuse this, not the live form state (which may change before the next run).
   const [submittedPayload, setSubmittedPayload] = useState<ValidatePayload | null>(null);
@@ -77,14 +84,17 @@ export default function App() {
     };
   }, []);
 
-  // Changing selected tables starts a fresh token tally for the next run.
+  // Changing selected tables/schemas starts a fresh token tally for the next run.
   useEffect(() => {
-    const key = buildRunUsageKey(
-      form.source_schema,
-      form.source_table,
-      form.target_schema,
-      form.target_table,
-    );
+    const key =
+      form.source_table && form.target_table
+        ? buildRunUsageKey(
+            form.source_schema,
+            form.source_table,
+            form.target_schema,
+            form.target_table,
+          )
+        : `schema::${form.source_schema}::${form.target_schema}`;
     if (tablesKeyRef.current === null) {
       tablesKeyRef.current = key;
       return;
@@ -93,40 +103,62 @@ export default function App() {
     tablesKeyRef.current = key;
     resetRunUsage();
     setResult(null);
+    setSchemaResult(null);
     setSubmittedPayload(null);
     setError(null);
-  }, [form.source_schema, form.source_table, form.target_schema, form.target_table]);
+  }, [
+    form.source_schema,
+    form.source_table,
+    form.target_schema,
+    form.target_table,
+  ]);
 
   const onSubmit = async () => {
     setLoading(true);
     setError(null);
     setResult(null);
-    // New run for the selected tables — wipe prior run's token/cost totals.
+    setSchemaResult(null);
     resetRunUsage();
     try {
-      const payload: ValidatePayload = {
-        ...form,
-        source_schema: form.source_schema.trim(),
-        source_table: form.source_table.trim(),
-        target_schema: form.target_schema.trim(),
-        target_table: form.target_table.trim(),
-        key_columns: form.key_columns.trim(),
-        date_column: form.date_column.trim(),
-        load_timestamp_column: form.load_timestamp_column.trim(),
-        openai_model: form.openai_model.trim(),
-      };
-      const data = await runValidation(payload);
-      beginRunUsage(
-        buildRunUsageKey(
-          payload.source_schema,
-          payload.source_table,
-          payload.target_schema,
-          payload.target_table,
-          data.run_timestamp,
-        ),
-      );
-      setResult(data);
-      setSubmittedPayload(payload);
+      const hasBothTables = Boolean(form.source_table.trim() && form.target_table.trim());
+      if (!hasBothTables) {
+        const sourceSchema = form.source_schema.trim();
+        const targetSchema = form.target_schema.trim();
+        const data = await runSchemaInventory(sourceSchema, targetSchema);
+        beginRunUsage(`schema::${sourceSchema}::${targetSchema}::${data.run_timestamp}`);
+        setSchemaResult(data);
+        setSubmittedPayload({
+          ...form,
+          source_schema: sourceSchema,
+          target_schema: targetSchema,
+          source_table: "",
+          target_table: "",
+        });
+      } else {
+        const payload: ValidatePayload = {
+          ...form,
+          source_schema: form.source_schema.trim(),
+          source_table: form.source_table.trim(),
+          target_schema: form.target_schema.trim(),
+          target_table: form.target_table.trim(),
+          key_columns: form.key_columns.trim(),
+          date_column: form.date_column.trim(),
+          load_timestamp_column: form.load_timestamp_column.trim(),
+          openai_model: form.openai_model.trim(),
+        };
+        const data = await runValidation(payload);
+        beginRunUsage(
+          buildRunUsageKey(
+            payload.source_schema,
+            payload.source_table,
+            payload.target_schema,
+            payload.target_table,
+            data.run_timestamp,
+          ),
+        );
+        setResult(data);
+        setSubmittedPayload(payload);
+      }
     } catch (err) {
       if (err instanceof ApiError) {
         setError({ code: err.code, message: err.message });
@@ -140,10 +172,69 @@ export default function App() {
     }
   };
 
+  const openTableFromInventory = (tableName: string) => {
+    if (!schemaResult) return;
+    const next: ValidatePayload = {
+      ...form,
+      source_schema: schemaResult.source_schema,
+      target_schema: schemaResult.target_schema,
+      source_table: tableName,
+      target_table: tableName,
+    };
+    setForm(next);
+    setSchemaResult(null);
+    setResult(null);
+    setSubmittedPayload(null);
+    setError(null);
+    resetRunUsage();
+    // Auto-run table Layer 1 for the selected pair.
+    void (async () => {
+      setLoading(true);
+      try {
+        const payload: ValidatePayload = {
+          ...next,
+          key_columns: next.key_columns.trim(),
+          date_column: next.date_column.trim(),
+          load_timestamp_column: next.load_timestamp_column.trim(),
+          openai_model: next.openai_model.trim(),
+        };
+        const data = await runValidation(payload);
+        beginRunUsage(
+          buildRunUsageKey(
+            payload.source_schema,
+            payload.source_table,
+            payload.target_schema,
+            payload.target_table,
+            data.run_timestamp,
+          ),
+        );
+        setResult(data);
+        setSubmittedPayload(payload);
+      } catch (err) {
+        if (err instanceof ApiError) {
+          setError({ code: err.code, message: err.message });
+        } else if (err instanceof Error) {
+          setError({ code: "client", message: err.message });
+        } else {
+          setError({ code: "client", message: "Unexpected error" });
+        }
+      } finally {
+        setLoading(false);
+      }
+    })();
+  };
+
   const sourceLabel = DATA_SOURCE_OPTIONS.find((o) => o.id === sourceSystem)?.label ?? "Source";
   const targetLabel = DATA_SOURCE_OPTIONS.find((o) => o.id === targetSystem)?.label ?? "Target";
+  const hasBothTables = Boolean(form.source_table && form.target_table);
   const title =
-    sourceSystem === targetSystem ? `${sourceLabel} Table Validation` : `${sourceLabel} ↔ ${targetLabel} Table Validation`;
+    !hasBothTables
+      ? sourceSystem === targetSystem
+        ? `${sourceLabel} Schema Comparison`
+        : `${sourceLabel} ↔ ${targetLabel} Schema Comparison`
+      : sourceSystem === targetSystem
+        ? `${sourceLabel} Table Validation`
+        : `${sourceLabel} ↔ ${targetLabel} Table Validation`;
 
   return (
     <div className="app">
@@ -192,10 +283,18 @@ export default function App() {
       />
 
       {loading ? (
-        <div className="banner banner-info">Connecting to HANA and running validation…</div>
+        <div className="banner banner-info">
+          {!hasBothTables
+            ? "Comparing schemas (table inventory + matched table schemas)…"
+            : "Connecting to HANA and running validation…"}
+        </div>
       ) : null}
 
-      {result && submittedPayload ? (
+      {schemaResult ? (
+        <SchemaInventoryView result={schemaResult} onOpenTable={openTableFromInventory} />
+      ) : null}
+
+      {result && submittedPayload && hasBothTables ? (
         <ReportView
           result={result}
           payload={submittedPayload}

@@ -51,13 +51,13 @@ function buildCategories(data: SchemaComparison): CategoryRow[] {
     target: string,
     impact: string,
     fallbackAction: string,
-    warn = false,
+    _warn = false,
   ) => {
     categories.push({
       category,
       source,
       target,
-      status: hasIssue ? (warn ? "Warn" : "Fail") : "Pass",
+      status: hasIssue ? "Fail" : "Pass",
       impact: hasIssue ? impact : "No differences detected",
       hasIssue,
       fallbackAction: hasIssue ? fallbackAction : "None",
@@ -193,7 +193,7 @@ export function SchemaLayer({ data, aiEnabled, openaiModel }: SchemaLayerProps) 
         action = "Generating…";
       } else {
         const ai = actionsState.actions[c.category];
-        action = ai ? `[${ai.severity}] ${ai.action}` : c.fallbackAction;
+        action = ai ? ai.action : c.fallbackAction;
       }
     }
     return [c.category, c.source, c.target, c.status, c.impact, action];

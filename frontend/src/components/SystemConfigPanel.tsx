@@ -66,14 +66,28 @@ export function SystemConfigPanel({
     DATA_SOURCE_OPTIONS.find((o) => o.id === sourceSystem)?.live === false ||
     DATA_SOURCE_OPTIONS.find((o) => o.id === targetSystem)?.live === false;
 
+  const sourceLabel =
+    DATA_SOURCE_OPTIONS.find((o) => o.id === sourceSystem)?.label ?? "Source";
+  const targetLabel =
+    DATA_SOURCE_OPTIONS.find((o) => o.id === targetSystem)?.label ?? "Target";
+
   return (
     <details className="system-config" open>
       <summary>
-        <span>System connections</span>
-        <span className="system-config-badge">
-          {DATA_SOURCE_OPTIONS.find((o) => o.id === sourceSystem)?.label} →{" "}
-          {DATA_SOURCE_OPTIONS.find((o) => o.id === targetSystem)?.label}
+        <span className="system-config-chevron" aria-hidden="true">
+          <ChevronIcon />
         </span>
+        <span className="system-config-summary">
+          <span className="system-config-title">System connections</span>
+          <span className="system-config-route" aria-label={`${sourceLabel} to ${targetLabel}`}>
+            <span className="system-config-route-end">{sourceLabel}</span>
+            <span className="system-config-route-arrow" aria-hidden="true">
+              →
+            </span>
+            <span className="system-config-route-end">{targetLabel}</span>
+          </span>
+        </span>
+        <span className="system-config-trail" aria-hidden="true" />
       </summary>
       <div className="system-config-body">
         <div className="grid-2">
@@ -89,5 +103,19 @@ export function SystemConfigPanel({
         ) : null}
       </div>
     </details>
+  );
+}
+
+function ChevronIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M8 10l4 4 4-4"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }

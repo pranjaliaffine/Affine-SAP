@@ -10,15 +10,16 @@ GET  /api/health          Liveness check.
 GET  /api/defaults        Form pre-fill from ``.env`` (no secrets).
 GET  /api/schemas         List schemas visible in HANA.
 GET  /api/tables          List tables for a schema (``?schema=...``).
-POST /api/validate        Layer 1 (schema) + run setup. Layers 2/3 are
-                           separate, on-demand calls below — selecting a
-                           layer in the UI is what triggers its extraction.
+POST /api/validate         Table-pair Layer 1 (column metadata) + run setup.
+                            Layers 2/3 are separate, on-demand calls below.
+POST /api/validate/schemas Schema-to-schema inventory + matched-table
+                            schema health (pass/fail counts per table).
 POST /api/validate/table   Layer 2 only (row counts, keys, dates, checksum).
 POST /api/validate/column  Layer 3 only (numeric/string/date/boolean column
                             profiling).
 POST /api/layer-actions    Per-row remediation actions for whichever rows
                             are currently visible in a layer's table.
-POST /api/ai-summary      Generate the holistic AI summary on demand from
+POST /api/ai-summary       Generate the holistic AI summary on demand from
                            already-computed layer results (Observations +
                            Overall Summary only — no actions; those come
                            from /api/layer-actions instead).
@@ -60,6 +61,7 @@ from llm_summary import (
 from metadata import MetadataError, list_schemas, list_tables
 from metadata_cache import get_table_snapshot
 from schema_compare import compare_schema
+from schema_level import compare_schemas
 from validation import (
     TableValidationError,
     build_column_level_report,
@@ -114,8 +116,12 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:5173",
         "http://127.0.0.1:5173",
+        "http://localhost:5174",
+        "http://127.0.0.1:5174",
         "http://localhost:8000",
         "http://127.0.0.1:8000",
+        "http://localhost:8001",
+        "http://127.0.0.1:8001",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -143,6 +149,13 @@ class TableRefRequest(BaseModel):
     source_table: str = Field(..., min_length=1)
     target_schema: str = Field(..., min_length=1)
     target_table: str = Field(..., min_length=1)
+
+
+class SchemaPairRequest(BaseModel):
+    """Source/target schema pair for whole-schema inventory comparison."""
+
+    source_schema: str = Field(..., min_length=1)
+    target_schema: str = Field(..., min_length=1)
 
 
 class TableLevelRequest(TableRefRequest):
@@ -292,6 +305,37 @@ def validate(body: TableRefRequest) -> Dict[str, Any]:
                     "table": target_table,
                     "primary_keys": target_pk,
                 },
+                "run_timestamp": datetime.now(timezone.utc).isoformat(),
+                "timings": timings,
+            }
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _catalog_error(exc) from exc
+    finally:
+        close_connection(connection)
+
+
+@app.post("/api/validate/schemas")
+def validate_schemas(body: SchemaPairRequest) -> Dict[str, Any]:
+    """Compare two schemas: table presence + matched-table schema health.
+
+    For each table name present in both schemas, runs the same column/PK
+    comparison as table-pair Layer 1 and returns compact status counts.
+    Drill into a specific pair via ``POST /api/validate``.
+    """
+    connection = None
+    timings: Dict[str, float] = {}
+    source_schema = body.source_schema.strip()
+    target_schema = body.target_schema.strip()
+    try:
+        with timed(timings, "hana_connect"):
+            connection = connect_from_config(load_hana_config())
+        with timed(timings, "schema_inventory"):
+            inventory = compare_schemas(connection, source_schema, target_schema)
+        timings["total"] = round(sum(timings.values()), 3)
+        return _json_safe(
+            {
+                **inventory,
                 "run_timestamp": datetime.now(timezone.utc).isoformat(),
                 "timings": timings,
             }

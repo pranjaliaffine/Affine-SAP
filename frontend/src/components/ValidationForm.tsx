@@ -199,7 +199,7 @@ function SideCard({
         onChange={onTable}
         disabled={!schema}
         loading={tablesLoading}
-        emptyLabel={schema ? "Select table" : "Select schema first"}
+        emptyLabel={schema ? "Select table (optional)" : "Select schema first"}
       />
     </div>
   );
@@ -275,6 +275,8 @@ export function ValidationForm({
     onChange({ ...value, [key]: v });
   };
 
+  const hasBothTables = Boolean(value.source_table && value.target_table);
+  const hasOnlyOneTable = Boolean(value.source_table) !== Boolean(value.target_table);
   const { schemas, loading: schemasLoading, error: schemasError } = useSchemaCatalog();
   const sourceTables = useTablesForSchema(value.source_schema);
   const targetTables = useTablesForSchema(value.target_schema);
@@ -289,6 +291,7 @@ export function ValidationForm({
   const appliedPairRef = useRef<string | null>(null);
 
   useEffect(() => {
+    if (!hasBothTables) return;
     if (!columnSuggestions.data) return;
     if (appliedPairRef.current === pairKey) return;
     appliedPairRef.current = pairKey;
@@ -328,7 +331,7 @@ export function ValidationForm({
       onChange({ ...value, key_columns: nextKeys, date_column: nextDate });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [columnSuggestions.data, pairKey]);
+  }, [columnSuggestions.data, pairKey, hasBothTables]);
 
   const swapSides = () => {
     onChange({
@@ -349,13 +352,21 @@ export function ValidationForm({
   };
 
   const catalogHint =
-    schemasError || sourceTables.error || targetTables.error || columnSuggestions.error || null;
+    schemasError ||
+    ((sourceTables.error || targetTables.error || (hasBothTables ? columnSuggestions.error : null)) ||
+      null);
+
+  const modeHint = hasBothTables
+    ? "Table validation mode: both tables selected. This runs schema, table-level, and column-level validations for that pair."
+    : "Schema comparison mode: select only schemas to compare all matching tables. Add both tables any time to switch to table validation.";
+
+  const tableSelectionHint = hasOnlyOneTable
+    ? "Choose both tables for table validation, or clear the single table selection to run schema comparison."
+    : null;
 
   // Schema/Table are now custom dropdowns (not native <select required>), so
   // "required" is enforced here instead of via HTML5 form validation.
-  const canSubmit = Boolean(
-    value.source_schema && value.source_table && value.target_schema && value.target_table,
-  );
+  const canSubmit = Boolean(value.source_schema && value.target_schema && !hasOnlyOneTable);
 
   return (
     <form
@@ -365,9 +376,11 @@ export function ValidationForm({
         onSubmit();
       }}
     >
+      <p className="hint mode-hint">{modeHint}</p>
+
       <div className="compare-row">
         <SideCard
-          title="Source Table"
+          title="Source"
           schema={value.source_schema}
           table={value.source_table}
           schemas={schemas}
@@ -389,7 +402,7 @@ export function ValidationForm({
         </button>
 
         <SideCard
-          title="Target Table"
+          title="Target"
           schema={value.target_schema}
           table={value.target_table}
           schemas={schemas}
@@ -407,6 +420,13 @@ export function ValidationForm({
         </p>
       ) : null}
 
+      {tableSelectionHint ? (
+        <p className="hint catalog-error" role="status">
+          {tableSelectionHint}
+        </p>
+      ) : null}
+
+      {hasBothTables ? (
       <details className="advanced-panel" open>
         <summary>Validation options</summary>
         <div className="advanced-body">
@@ -512,11 +532,26 @@ export function ValidationForm({
           </p>
         </div>
       </details>
+      ) : (
+        <p className="hint" style={{ marginTop: 14 }}>
+          HANA credentials stay in <code>.env</code>
+          {defaultsMeta
+            ? ` — HANA ${defaultsMeta.hana_configured ? "configured" : "missing"}.`
+            : "."}{" "}
+          Large schemas may take longer — each matched table is compared at the column/PK level.
+        </p>
+      )}
 
       <div className="form-actions">
         <button type="submit" className="btn-primary" disabled={loading || !canSubmit}>
           <PlayIcon />
-          {loading ? "Running validation…" : "Run Validation"}
+          {loading
+            ? hasBothTables
+              ? "Running validation…"
+              : "Comparing schemas…"
+            : hasBothTables
+              ? "Run Validation"
+              : "Compare Schemas"}
         </button>
       </div>
     </form>

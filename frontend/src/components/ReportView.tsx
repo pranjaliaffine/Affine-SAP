@@ -19,7 +19,6 @@ import { SearchableSelectField } from "./SearchableSelectField";
 import { SessionUsagePanel } from "./SessionUsagePanel";
 import { TableLayer } from "./TableLayer";
 import { TokenUsageBadge } from "./TokenUsageBadge";
-import { ValidationBrief } from "./ValidationBrief";
 
 interface ReportViewProps {
   result: ValidationResult;
@@ -194,7 +193,25 @@ export function ReportView({ result, payload, openaiModel, aiConfigured }: Repor
         </div>
       </header>
 
-      <ValidationBrief result={result} tableLevelValidation={tableLevel.data} />
+      {aiConfigured ? (
+        <Accordion
+          title="AI Summary"
+          subtitle="Generated on demand — expand to run"
+          badge={<TokenUsageBadge state={ai} />}
+          onOpenChange={(open) => {
+            if (open) void generateAiSummary();
+          }}
+        >
+          <AiSummary state={ai} onRetry={() => void generateAiSummary()} />
+        </Accordion>
+      ) : (
+        <Accordion title="AI Summary" subtitle="OpenAI not configured">
+          <p className="hint">
+            Set <code>OPENAI_API_KEY</code> in <code>.env</code> to enable the AI summary and
+            AI-generated row actions.
+          </p>
+        </Accordion>
+      )}
 
       <SearchableSelectField
         className="layer-picker"
@@ -243,26 +260,6 @@ export function ReportView({ result, payload, openaiModel, aiConfigured }: Repor
           )
         ) : null}
       </div>
-
-      {aiConfigured ? (
-        <Accordion
-          title="AI Summary"
-          subtitle="Generated on demand — expand to run"
-          badge={<TokenUsageBadge state={ai} />}
-          onOpenChange={(open) => {
-            if (open) void generateAiSummary();
-          }}
-        >
-          <AiSummary state={ai} onRetry={() => void generateAiSummary()} />
-        </Accordion>
-      ) : (
-        <Accordion title="AI Summary" subtitle="OpenAI not configured">
-          <p className="hint">
-            Set <code>OPENAI_API_KEY</code> in <code>.env</code> to enable the AI summary and
-            AI-generated row actions.
-          </p>
-        </Accordion>
-      )}
 
       <Accordion title="Run Usage" subtitle="Tokens and cost for this run's selected tables">
         <SessionUsagePanel

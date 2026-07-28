@@ -177,3 +177,61 @@ export interface ApiErrorDetail {
   code?: string;
   message?: string;
 }
+
+/** Whole-schema inventory comparison (POST /api/validate/schemas). */
+export interface SchemaDifferenceSummary {
+  missing_columns: number;
+  extra_columns: number;
+  datatype_difference: number;
+  length_difference: number;
+  precision_difference: number;
+  scale_difference: number;
+  nullable_difference: number;
+  default_difference: number;
+  column_order_difference: number;
+  primary_key_difference: boolean;
+}
+
+export interface SchemaPresenceRow {
+  table: string;
+  column_count: number;
+  row_count: number | null;
+}
+
+export interface MatchedTableRow {
+  table: string;
+  status: "pass" | "fail";
+  source_column_count: number;
+  target_column_count: number;
+  source_row_count: number | null;
+  target_row_count: number | null;
+  source_primary_keys: string[];
+  target_primary_keys: string[];
+  difference_count: number;
+  difference_summary: SchemaDifferenceSummary;
+}
+
+export interface SchemaInventorySummary {
+  source_table_count: number;
+  target_table_count: number;
+  only_in_source_count: number;
+  only_in_target_count: number;
+  matched_count: number;
+  matched_pass_count: number;
+  matched_fail_count: number;
+  overall_status: OverallStatus;
+}
+
+export interface SchemaInventoryResult {
+  source_schema: string;
+  target_schema: string;
+  summary: SchemaInventorySummary;
+  only_in_source: SchemaPresenceRow[];
+  only_in_target: SchemaPresenceRow[];
+  matched_tables: MatchedTableRow[];
+  run_timestamp: string;
+  timings?: Timings;
+}
+
+export type CompareMode = "table" | "schema";
+

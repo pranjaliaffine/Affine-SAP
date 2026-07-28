@@ -16,6 +16,8 @@ interface ColumnGroup {
   column: string;
   columnType?: string;
   rows: ColumnMetricRow[];
+  totalMetrics: number;
+  passedMetrics: number;
   failCount: number;
   matchPct: number;
   note?: string | null;
@@ -34,14 +36,18 @@ function groupByColumn(rows: ColumnMetricRow[]): ColumnGroup[] {
   return order.map((column) => {
     const columnRows = groups.get(column)!;
     const note = columnRows.find((r) => r.note)?.note;
+    const totalMetrics = columnRows.length;
     const failCount = columnRows.filter((r) => r.match === false).length;
+    const passedMetrics = totalMetrics - failCount;
     const matchPct = note || !columnRows.length
       ? 0
-      : Math.round(((columnRows.length - failCount) / columnRows.length) * 100);
+      : Math.round((passedMetrics / totalMetrics) * 100);
     return {
       column,
       columnType: columnRows.find((r) => r.column_type)?.column_type,
       rows: columnRows,
+      totalMetrics,
+      passedMetrics,
       failCount,
       matchPct,
       note,
@@ -54,6 +60,12 @@ function matchTier(pct: number): "pass" | "warn" | "fail" {
   if (pct >= 90) return "pass";
   if (pct >= 50) return "warn";
   return "fail";
+}
+
+function humanizeMetric(metric: string | null | undefined, metricKey: string | null | undefined): string {
+  const raw = metric?.trim() || metricKey?.trim() || "Unknown metric";
+  if (raw !== "Unknown metric") return raw;
+  return raw;
 }
 
 export function ColumnLayer({ data, aiEnabled, openaiModel }: ColumnLayerProps) {
@@ -100,11 +112,24 @@ export function ColumnLayer({ data, aiEnabled, openaiModel }: ColumnLayerProps) 
       : 0;
 
   const fullyMatchingColumns = comparableGroups.filter((g) => g.failCount === 0).length;
-  const columnMatchPct =
-    comparableGroups.length > 0
-      ? Math.round((fullyMatchingColumns / comparableGroups.length) * 100)
-      : 0;
   const oneSidedColumns = groups.length - comparableGroups.length;
+  const metricCatalog = useMemo(() => {
+    const seen = new Set<string>();
+    const items: Array<{ key: string; metric: string; purpose: string | null; type: string | undefined }> = [];
+    for (const row of rows) {
+      const metric = humanizeMetric(row.metric, row.metric_key);
+      const key = `${row.column_type ?? ""}::${row.metric_key ?? metric}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({
+        key,
+        metric,
+        purpose: row.purpose ?? null,
+        type: row.column_type,
+      });
+    }
+    return items.sort((a, b) => a.metric.localeCompare(b.metric));
+  }, [rows]);
 
   // Worst-matching columns first, so problem columns are visible without scrolling.
   const sortedByMatch = [...comparableGroups].sort((a, b) => a.matchPct - b.matchPct);
@@ -119,23 +144,46 @@ export function ColumnLayer({ data, aiEnabled, openaiModel }: ColumnLayerProps) 
 
   return (
     <div className="layer">
-      <p className="layer-status">
-        Metrics matching:{" "}
-        <StatusChip
-          status={matchTier(overallMatchPct)}
-          label={`${overallMatchPct}% (${matchedRowCount}/${comparableRows.length})`}
-        />
-      </p>
-      <p className="hint">
-        Numeric (sum/avg/stddev/...), string (length/case/character-class/whitespace), date
-        (min/max/invalid/future/weekend), and boolean (true/false/null) columns.
-      </p>
-
+      <div className="layer-toolbar">
+        <div className="layer-toolbar-summary">
+          <p className="layer-status">
+            Metrics passed:{" "}
+            <StatusChip
+              status={matchTier(overallMatchPct)}
+              label={`${matchedRowCount}/${comparableRows.length}`}
+            />
+          </p>
+          <span className="metric-catalog-helper">
+            Expand to see every metric used in this validation.
+          </span>
+        </div>
+        <details className="metric-catalog">
+          <summary>
+            <span>View metrics calculated</span>
+            <span className="metric-catalog-count">{metricCatalog.length}</span>
+          </summary>
+          <div className="metric-catalog-body">
+            <ul className="metric-catalog-list">
+              {metricCatalog.map((item) => (
+                <li key={item.key} className="metric-catalog-item">
+                  <div className="metric-catalog-name-row">
+                    <strong>{item.metric}</strong>
+                    {item.type ? <span className="type-tag">{item.type}</span> : null}
+                  </div>
+                  {item.purpose ? <span className="metric-catalog-purpose">{item.purpose}</span> : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </details>
+      </div>
       <div className="stat-row">
         <div className="stat-tile">
-          <span className="stat-tile-value">{columnMatchPct}%</span>
+          <span className="stat-tile-value">
+            {fullyMatchingColumns}/{comparableGroups.length}
+          </span>
           <span className="stat-tile-label">
-            columns fully matching ({fullyMatchingColumns}/{comparableGroups.length})
+            columns with all metrics passing
           </span>
         </div>
         {oneSidedColumns > 0 ? (
@@ -166,7 +214,9 @@ export function ColumnLayer({ data, aiEnabled, openaiModel }: ColumnLayerProps) 
                       <code>{g.column}</code>
                       {g.columnType ? <span className="type-tag">{g.columnType}</span> : null}
                     </span>
-                    <span className="match-bucket-pct">{g.matchPct}%</span>
+                    <span className="match-bucket-pct">
+                      {g.passedMetrics}/{g.totalMetrics}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -185,7 +235,7 @@ export function ColumnLayer({ data, aiEnabled, openaiModel }: ColumnLayerProps) 
           const g = groups.find((group) => group.column === col);
           if (!g) return col;
           return `${g.column}${g.columnType ? ` [${g.columnType}]` : ""}${
-            g.note ? "" : ` (${g.matchPct}% match)`
+            g.note ? "" : ` (${g.passedMetrics}/${g.totalMetrics} passed)`
           }`;
         }}
       />
